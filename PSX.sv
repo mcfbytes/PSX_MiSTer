@@ -68,8 +68,9 @@ wire clk_vid;
 `ifdef MISTER_DE25
 // The DE25-Nano's IOPLLs are Integer-N from 50 MHz with no reconfiguration (de25/core_mhz, de25/vid_mhz): clk_1x,
 // clk_2x and clk_3x at 33.854167, 67.708333 and 101.5625 MHz (the 1:2:3 ratios exact, 432 ppm below the DE10's),
-// clk_3x again at +90 degrees for SDRAM_CLK, and clk_vid fixed at NTSC's 53.693182 MHz (the DE10's to 0.2 ppm): the
-// DE10's pll_cfg retunes clk_vid for PAL and fast-forward, this build does not.
+// clk_3x again at +90 degrees for SDRAM_CLK, and clk_vid from one of two fixed IOPLLs, selected by isPal as the
+// DE10's pll_cfg retunes pll2: NTSC's 53.693182 MHz (the DE10's to 0.2 ppm) or PAL's 53.205128 MHz (32 ppm above
+// the DE10's). The DE10's fast-forward retune is not built (de25/rtl/pll2.sv).
 wire clk_sdram;
 
 pll pll
@@ -85,11 +86,13 @@ pll pll
 
 // pll2 sits at an HVIO site: it takes the reference that runs from user mode (de25/README.md, Clocks and resets)
 wire pll2_locked;
+wire pll2_pal;   // isPal, which is declared below
 pll2 pll2
 (
 	.refclk(PLL_REFCLK),
 	.rst(PLL_REFRST),
 	.clk_fab(CLK_50M),
+	.pal(pll2_pal),
 	.outclk_0(clk_vid),
 	.locked(pll2_locked)
 );
@@ -643,6 +646,9 @@ reg  [1:0] region;
 reg  [1:0] biosregion;
 wire [1:0] region_out;
 reg        isPal;
+`ifdef MISTER_DE25
+assign pll2_pal = isPal;
+`endif
 reg biosMod = 0;
 
 reg [31:0] exe_initial_pc;

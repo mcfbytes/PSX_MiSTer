@@ -86,13 +86,16 @@ set_global_assignment -name SDC_FILE de25/de25.sdc
 # the shell's clock gate (de25/ip/make-ip.sh writes the variant, quartus_ipgenerate its RTL); a qip may not list it
 set_global_assignment -name IP_FILE de25/ip/de25_clkgate.ip
 # the IOPLLs (de25/ip/make-ip.sh), each placed by hand outside bank 3A (DESIGN.md 2.2; no CLOCK_SPINE line), at the
-# Template's sites. de25_pll_vid (the core's clk_vid, de25/vid_mhz) is held at IOPLL_X106_Y2_N346, the HVIO
+# Template's sites. de25_pll_vid (the core's clk_vid at NTSC, de25/vid_mhz) is held at IOPLL_X106_Y2_N346, the HVIO
 # fabric-feeding site (bank 6F, not an HPS bank) the first PSX_DE25 fit placed it at unassigned.
 set_global_assignment -name IP_FILE de25/ip/de25_pll_ddr.ip
 set_global_assignment -name IP_FILE de25/ip/de25_pll_pix.ip
 set_global_assignment -name IP_FILE de25/ip/de25_pll_audio.ip
 set_global_assignment -name IP_FILE de25/ip/de25_pll_core.ip
 set_global_assignment -name IP_FILE de25/ip/de25_pll_vid.ip
+# clk_vid at PAL (de25/vid_alt_mhz) and the selector between the two rates (de25/rtl/pll2.sv)
+set_global_assignment -name IP_FILE de25/ip/de25_pll_vid_alt.ip
+set_global_assignment -name IP_FILE de25/ip/de25_clkmux.ip
 set_location_assignment IOPLL_X106_Y53_N346 -to "sys_top|pll_ddr|de25_pll_ddr|tennm_ph2_iopll"
 # The memory's controller takes IOPLL_X63_Y0_N84 (it fits nowhere else): pll_pix moves to N0, and pll_audio to an
 # HVIO IOPLL, where the shell gives it pll_ddr's reference (sys_top_de25, DE25_LP4B_PINS).
@@ -106,6 +109,8 @@ set_global_assignment -name IP_FILE de25/ip/de25_emif_b.ip
 set_global_assignment -name SOURCE_TCL_SCRIPT_FILE de25/de25_lp4b_pins.tcl
 set_location_assignment IOPLL_X63_Y0_N91    -to "sys_top|emu|pll|pll_core|de25_pll_core|tennm_ph2_iopll"
 set_location_assignment IOPLL_X106_Y2_N346  -to "sys_top|emu|pll2|pll_vid|de25_pll_vid|tennm_ph2_iopll"
+# The PAL PLL at a free HVIO site in bank 6H: left unassigned the fitter took one in bank 3A (the HPS IO hash changes).
+set_location_assignment IOPLL_X121_Y31_N846 -to "sys_top|emu|pll2|pll_vid_alt|de25_pll_vid_alt|tennm_ph2_iopll"
 # Quartus Prime Pro reads .v strictly as Verilog-2001 (no [N] array ranges, 16959); the shared sys/ text and most
 # cores rely on the Standard edition's leniency, which SystemVerilog-2005 parsing gives back
 set_global_assignment -name VERILOG_INPUT_VERSION SYSTEMVERILOG_2005
