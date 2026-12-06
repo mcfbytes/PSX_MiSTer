@@ -2443,7 +2443,7 @@ begin
    ss_out(19)              <= header;
    ss_out(20)              <= subheader;
    ss_out(6)(19 downto 0)  <= std_logic_vector(to_unsigned(lastReadSector, 20));
-   ss_out(11)(19 downto 0) <= std_logic_vector(to_unsigned(positionInIndex, 20));
+   ss_out(11)(19 downto 0) <= std_logic_vector(to_signed(positionInIndex, 20));
    
    ss_out(22)( 7 downto 0) <= XaCurrentFile;
    ss_out(22)(15 downto 8) <= XaCurrentChannel;

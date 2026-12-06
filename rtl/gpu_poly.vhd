@@ -975,13 +975,13 @@ begin
 -- synthesis translate_on
                   if (rec_shading = '1') then
                      if (xStart(43 downto 32) < 0) then
-                        work_R <= base_R + resize(dyR * yCoord, 32);
-                        work_G <= base_G + resize(dyG * yCoord, 32);
-                        work_B <= base_B + resize(dyB * yCoord, 32);
+                        work_R <= base_R + resize(dyR * unsigned(to_signed(yCoord, 12)), 32);
+                        work_G <= base_G + resize(dyG * unsigned(to_signed(yCoord, 12)), 32);
+                        work_B <= base_B + resize(dyB * unsigned(to_signed(yCoord, 12)), 32);
                      else
-                        work_R <= base_R + resize(dxR * to_integer(xStart(43 downto 32)), 32) + resize(dyR * yCoord, 32);
-                        work_G <= base_G + resize(dxG * to_integer(xStart(43 downto 32)), 32) + resize(dyG * yCoord, 32);
-                        work_B <= base_B + resize(dxB * to_integer(xStart(43 downto 32)), 32) + resize(dyB * yCoord, 32);
+                        work_R <= base_R + resize(dxR * unsigned(xStart(43 downto 32)), 32) + resize(dyR * unsigned(to_signed(yCoord, 12)), 32);
+                        work_G <= base_G + resize(dxG * unsigned(xStart(43 downto 32)), 32) + resize(dyG * unsigned(to_signed(yCoord, 12)), 32);
+                        work_B <= base_B + resize(dxB * unsigned(xStart(43 downto 32)), 32) + resize(dyB * unsigned(to_signed(yCoord, 12)), 32);
                      end if;
                   else
                      work_R <= base_R;
@@ -991,11 +991,11 @@ begin
                   
                   if (rec_texture = '1') then
                      if (xStart(43 downto 32) < 0) then
-                        work_U <= base_U + resize(dyU * yCoord, 32);
-                        work_V <= base_V + resize(dyV * yCoord, 32);
+                        work_U <= base_U + resize(dyU * unsigned(to_signed(yCoord, 12)), 32);
+                        work_V <= base_V + resize(dyV * unsigned(to_signed(yCoord, 12)), 32);
                      else
-                        work_U <= base_U + resize(dxU * to_integer(xStart(43 downto 32)), 32) + resize(dyU * yCoord, 32);
-                        work_V <= base_V + resize(dxV * to_integer(xStart(43 downto 32)), 32) + resize(dyV * yCoord, 32);
+                        work_U <= base_U + resize(dxU * unsigned(xStart(43 downto 32)), 32) + resize(dyU * unsigned(to_signed(yCoord, 12)), 32);
+                        work_V <= base_V + resize(dxV * unsigned(xStart(43 downto 32)), 32) + resize(dyV * unsigned(to_signed(yCoord, 12)), 32);
                      end if;
                   else
                      work_U <= base_U;
@@ -1013,7 +1013,7 @@ begin
                      skip := '1';
                   end if;
                   
-                  if (to_integer(xStart(43 downto 32)) > drawingAreaRight) then
+                  if (xStart(43 downto 32) > signed("00" & drawingAreaRight)) then
                      skip := '1';
                   end if;                  
                   

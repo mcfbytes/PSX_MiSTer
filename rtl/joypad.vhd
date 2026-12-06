@@ -576,7 +576,7 @@ begin
                   if (bitCntSnac > 0) then
                      bitCntSnac   <= bitCntSnac - 1;
                      clk9Snac     <= not clk9Snac;
-                     baudCntSnac  <= to_unsigned((to_integer(unsigned(JOY_BAUD)) / 2) - 1, 21);
+                     baudCntSnac  <= resize(unsigned(JOY_BAUD(15 downto 1)), 21) - 1;
                   else
                      clk9Snac     <= '1';
                      bitPendingSnac   <= '0';							
@@ -584,7 +584,7 @@ begin
                end if;
 				
                if (beginTransferdelayedSnac = '1') then
-                  baudCntSnac    <= to_unsigned((to_integer(unsigned(JOY_BAUD)) / 2) - 1, 21);--should do joy_baud * Baudrate Reload value
+                  baudCntSnac    <= resize(unsigned(JOY_BAUD(15 downto 1)), 21) - 1;--should do joy_baud * Baudrate Reload value
                   clk9Snac       <= '0';
                   bitPendingSnac <= '1';
                   bitCntSnac     <= to_unsigned(17, 5);

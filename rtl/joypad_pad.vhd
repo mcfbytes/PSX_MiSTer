@@ -1074,12 +1074,12 @@ begin
                               receiveBuffer   <= "11111111";
                            elsif (joypad.WheelMap) then
                               if (to_integer(joypad.Analog1Y) < 0) then
-                                 receiveBuffer   <= std_logic_vector(1 + shift_left(not to_unsigned(to_integer(joypad.Analog1Y),8),1));
+                                 receiveBuffer   <= std_logic_vector(1 + shift_left(not unsigned(joypad.Analog1Y),1));
                               end if;
                            elsif ( to_integer(joypad.Analog2Y) < 0) then
                               -- Buttons are right stick up
                               -- Due to half resolution of the stick its range of -128 to 1 is mapped to 0x03 to 0xFF
-                              receiveBuffer   <= std_logic_vector(1 + shift_left(not to_unsigned(to_integer(joypad.Analog2Y),8),1));
+                              receiveBuffer   <= std_logic_vector(1 + shift_left(not unsigned(joypad.Analog2Y),1));
                            else
                               receiveBuffer   <= "00000000";
                            end if;
@@ -1102,12 +1102,12 @@ begin
                               receiveBuffer   <= "11111111";
                            elsif (joypad.WheelMap) then
                               if (to_integer(joypad.Analog2Y) < 0) then
-                                 receiveBuffer   <= std_logic_vector(1 + shift_left(not to_unsigned(to_integer(joypad.Analog2Y),8),1));
+                                 receiveBuffer   <= std_logic_vector(1 + shift_left(not unsigned(joypad.Analog2Y),1));
                               end if;
                            elsif ( to_integer(joypad.Analog2Y) > 0) then
                               -- Buttons are right stick down
                               -- Due to half resolution of the stick its range of 1 to 127 is mapped to 0x03 to 0xFF
-                              receiveBuffer   <= std_logic_vector(1 + shift_left(to_unsigned(to_integer(joypad.Analog2Y),8),1));
+                              receiveBuffer   <= std_logic_vector(1 + shift_left(unsigned(joypad.Analog2Y),1));
                            else
                               receiveBuffer   <= "00000000";
                            end if;
@@ -1131,7 +1131,7 @@ begin
                               receiveBuffer   <= "11111111";
                            elsif (joypad.WheelMap) then
                               if (to_integer(joypad.Analog2X) < 0) then
-                                 receiveBuffer   <= std_logic_vector(1 + shift_left(not to_unsigned(to_integer(joypad.Analog2X),8),1));
+                                 receiveBuffer   <= std_logic_vector(1 + shift_left(not unsigned(joypad.Analog2X),1));
                            end if;
                            end if;
                            receiveValid    <= '1';
