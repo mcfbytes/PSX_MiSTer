@@ -1102,6 +1102,30 @@ assign mc2_addr  = sd_buff_addr;
 assign mc2_din   = sd_buff_dout;
 `endif
 
+`ifdef MISTER_DE25
+`ifdef MISTER_DE25_DDRAM2
+// DE25: the savestate slots (0x3E000000 up: what Main reads) stay in DDRAM, the HPS's memory; the rest of the
+// core's DDR3 (video RAM, the output frames, SPU RAM, the card mirrors, rewind) is DDRAM2, the fabric's memory.
+wire        dds_busy, dds_dout_ready, dds_rd, dds_we;
+wire  [7:0] dds_burstcnt, dds_be;
+wire [28:0] dds_addr;
+wire [63:0] dds_dout, dds_din;
+reg   [1:0] dds_rst = 2'b11;
+always @(posedge clk_2x) dds_rst <= {dds_rst[0], RESET};
+de25_ddram_split #(.A_LO(29'h07C0_0000), .A_HI(29'h0800_0000)) ddr_split
+(
+   .clk(clk_2x), .rst(dds_rst[1]),
+   .m_addr(dds_addr), .m_burstcnt(dds_burstcnt), .m_busy(dds_busy), .m_dout(dds_dout),
+   .m_dout_ready(dds_dout_ready), .m_rd(dds_rd), .m_din(dds_din), .m_be(dds_be), .m_we(dds_we),
+   .a_addr(DDRAM_ADDR), .a_burstcnt(DDRAM_BURSTCNT), .a_busy(DDRAM_BUSY), .a_dout(DDRAM_DOUT),
+   .a_dout_ready(DDRAM_DOUT_READY), .a_rd(DDRAM_RD), .a_din(DDRAM_DIN), .a_be(DDRAM_BE), .a_we(DDRAM_WE),
+   .b_addr(DDRAM2_ADDR), .b_burstcnt(DDRAM2_BURSTCNT), .b_busy(DDRAM2_BUSY), .b_dout(DDRAM2_DOUT),
+   .b_dout_ready(DDRAM2_DOUT_READY), .b_rd(DDRAM2_RD), .b_din(DDRAM2_DIN), .b_be(DDRAM2_BE), .b_we(DDRAM2_WE)
+);
+assign DDRAM2_CLK = clk_2x;
+`endif
+`endif
+
 psx_mister
 psx
 (
@@ -1220,6 +1244,18 @@ psx
    .dma_reqprocessed(dma_reqprocessed),
    .dma_data(dma_data),
    // vram/ddr3
+`ifdef MISTER_DE25
+`ifdef MISTER_DE25_DDRAM2
+   .DDRAM_BUSY      (dds_busy        ),
+   .DDRAM_BURSTCNT  (dds_burstcnt    ),
+   .DDRAM_ADDR      (dds_addr        ),
+   .DDRAM_DOUT      (dds_dout        ),
+   .DDRAM_DOUT_READY(dds_dout_ready  ),
+   .DDRAM_RD        (dds_rd          ),
+   .DDRAM_DIN       (dds_din         ),
+   .DDRAM_BE        (dds_be          ),
+   .DDRAM_WE        (dds_we          ),
+`else
    .DDRAM_BUSY      (DDRAM_BUSY      ),
    .DDRAM_BURSTCNT  (DDRAM_BURSTCNT  ),
    .DDRAM_ADDR      (DDRAM_ADDR      ),
@@ -1229,6 +1265,18 @@ psx
    .DDRAM_DIN       (DDRAM_DIN       ),
    .DDRAM_BE        (DDRAM_BE        ),
    .DDRAM_WE        (DDRAM_WE        ),
+`endif
+`else
+   .DDRAM_BUSY      (DDRAM_BUSY      ),
+   .DDRAM_BURSTCNT  (DDRAM_BURSTCNT  ),
+   .DDRAM_ADDR      (DDRAM_ADDR      ),
+   .DDRAM_DOUT      (DDRAM_DOUT      ),
+   .DDRAM_DOUT_READY(DDRAM_DOUT_READY),
+   .DDRAM_RD        (DDRAM_RD        ),
+   .DDRAM_DIN       (DDRAM_DIN       ),
+   .DDRAM_BE        (DDRAM_BE        ),
+   .DDRAM_WE        (DDRAM_WE        ),
+`endif
    // cd
    .region          (region),
    .region_out      (region_out),
