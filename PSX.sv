@@ -65,6 +65,109 @@ wire clk_2x;
 wire clk_3x;
 wire clk_vid;
 
+`ifdef MISTER_DE25
+// The DE25-Nano's IOPLLs are Integer-N from 50 MHz with no reconfiguration (de25/core_mhz, de25/vid_mhz): clk_1x,
+// clk_2x and clk_3x at 33.854167, 67.708333 and 101.5625 MHz (the 1:2:3 ratios exact, 432 ppm below the DE10's),
+// clk_3x again at +90 degrees for SDRAM_CLK, and clk_vid fixed at NTSC's 53.693182 MHz (the DE10's to 0.2 ppm): the
+// DE10's pll_cfg retunes clk_vid for PAL and fast-forward, this build does not.
+wire clk_sdram;
+
+pll pll
+(
+	.refclk(CLK_50M),
+	.rst(0),
+	.outclk_0(clk_1x),
+	.outclk_1(clk_2x),
+	.outclk_2(clk_3x),
+	.outclk_3(clk_sdram),
+	.locked(pll_locked)
+);
+
+// pll2 sits at an HVIO site: it takes the reference that runs from user mode (de25/README.md, Clocks and resets)
+wire pll2_locked;
+pll2 pll2
+(
+	.refclk(PLL_REFCLK),
+	.rst(PLL_REFRST),
+	.clk_fab(CLK_50M),
+	.outclk_0(clk_vid),
+	.locked(pll2_locked)
+);
+
+// Quartus Prime Pro makes a 1-bit implicit net of a net a port connection names before its declaration (Warning
+// 16746): this build declares here every net that hps_io, psx_mister and sdram connect before the DE10 file does.
+wire [35:0] EXT_BUS;
+wire        statusUpdate;
+reg   [7:0] psx_info;
+reg         psx_info_req;
+
+wire         sdr_refresh;
+wire  [31:0] sdr_sdram_din;
+wire  [31:0] sdr_sdram_dout32;
+wire  [15:0] sdr_bram_din;
+wire         sdr_sdram_ack;
+wire         sdr_bram_ack;
+wire  [24:0] sdram_addr;
+wire   [1:0] sdram_cntDMA;
+wire   [3:0] sdram_be;
+wire         sdram_req;
+wire         sdram_ack;
+wire         sdram_readack;
+wire         sdram_readack2;
+wire         sdram_writeack;
+wire         sdram_writeack2;
+wire         sdram_rnw;
+wire         sdram_dma;
+wire         sdram_cache;
+wire [ 3:0]  cache_wr;
+wire [31:0]  cache_data;
+wire [ 7:0]  cache_addr;
+wire         dma_wr;
+wire         dma_reqprocessed;
+wire [31:0]  dma_data;
+wire  [22:0] sdram_dmafifo_adr;
+wire  [31:0] sdram_dmafifo_data;
+wire         sdram_dmafifo_empty;
+wire         sdram_dmafifo_read;
+
+wire [31:0] spuram_dataWrite;
+wire [18:0] spuram_Adr;
+wire  [3:0] spuram_be;
+wire        spuram_rnw;
+wire        spuram_ena;
+wire [31:0] spuram_dataRead;
+wire        spuram_done;
+
+wire hs, vs, hbl, vbl, video_interlace, video_isPal, video_fbmode, video_fb24;
+wire [2:0] video_hResMode;
+wire ce_pix;
+wire [7:0] r,g,b;
+
+wire        selectedPort1Snac;
+wire        selectedPort2Snac;
+wire        irq10Snac;
+wire  [7:0] transmitValueSnac;
+wire        clk9Snac;
+wire  [7:0] receiveBufferSnac;
+wire        beginTransferSnac;
+wire        actionNextSnac;
+wire        receiveValidSnac;
+wire        ack;
+
+reg [127:0] gg_code;
+reg gg_valid;
+reg gg_reset;
+reg code_download_1;
+wire gg_active;
+
+wire [20:0] cheats_addr;
+wire cheats_rnw;
+wire [3:0] cheats_be;
+wire [31:0] cheats_dout;
+wire cheats_ena;
+wire [31:0] cheats_din;
+wire sdramCh3_done;
+`else
 pll pll
 (
 	.refclk(CLK_50M),
@@ -104,12 +207,14 @@ pll_cfg pll_cfg
 	.reconfig_to_pll(reconfig_to_pll),
 	.reconfig_from_pll(reconfig_from_pll)
 );
+`endif
 
 
 wire FFrequest = joy[17] && ~FB_LL && ~DIRECT_VIDEO;
 wire syncVideoOut = 0; //status[57] && ~FB_LL && ~DIRECT_VIDEO;
 wire syncVideoClock = 0; //status[56] && ~FB_LL && ~DIRECT_VIDEO;
 
+`ifndef MISTER_DE25
 always @(posedge CLK_50M) begin : cfg_block
 	reg pald = 0, pald2 = 0;
 	reg pdbg = 0, pdbg2 = 0;
@@ -154,8 +259,12 @@ always @(posedge CLK_50M) begin : cfg_block
 		endcase
 	end
 end
+`endif
 
 reg fast_forward;
+`ifdef MISTER_DE25
+assign VGA_DISABLE = fast_forward;
+`endif
 reg ff_latch;
 
 always @(posedge clk_1x) begin : ffwd
@@ -464,7 +573,9 @@ assign sd_wr[0] = 0;
 
 assign sd_wr[1] = 0;
 
+`ifndef MISTER_DE25
 wire [35:0] EXT_BUS;
+`endif
 wire        heartbeat;
 
 hps_ext hps_ext
@@ -660,7 +771,9 @@ wire [1:0] ss_slot;
 wire [7:0] ss_info;
 wire [3:0] validSStates;
 wire ss_save, ss_load, ss_info_req;
+`ifndef MISTER_DE25
 wire statusUpdate;
+`endif
 
 savestate_ui savestate_ui
 (
@@ -712,7 +825,11 @@ wire PadPortNeGcon1  = (status[48:45] == 4'b0101) || (status[48:45] == 4'b0110);
 wire PadPortWheel1   = (status[48:45] == 4'b0110) || (status[48:45] == 4'b0111);
 wire PadPortMouse1   = (status[48:45] == 4'b1000);
 wire PadPortJustif1  = (status[48:45] == 4'b1001);
+`ifdef MISTER_DE25
+wire snacPort1       = 1'b0;
+`else
 wire snacPort1       = (status[48:45] == 4'b1010) && ~multitap;
+`endif
 wire PadPortStick1   = (status[48:45] == 4'b1011);
 wire PadPortPopn1    = (status[48:45] == 4'b1100);
 
@@ -725,7 +842,11 @@ wire PadPortNeGcon2  = (status[52:49] == 4'b0101) || (status[52:49] == 4'b0110);
 wire PadPortWheel2   = (status[52:49] == 4'b0110) || (status[52:49] == 4'b0111);
 wire PadPortMouse2   = (status[52:49] == 4'b1000);
 wire PadPortJustif2  = (status[52:49] == 4'b1001);
+`ifdef MISTER_DE25
+wire snacPort2       = 1'b0;
+`else
 wire snacPort2       = (status[52:49] == 4'b1010) && ~multitap;
+`endif
 wire PadPortStick2   = (status[52:49] == 4'b1011);
 wire PadPortPopn2    = (status[52:49] == 4'b1100);
 
@@ -757,8 +878,10 @@ wire multitapAnalog  = (status[57:56] == 2'b10);
 wire [1:0] padMode;
 reg  [1:0] padMode_1;
 
+`ifndef MISTER_DE25
 reg [7:0] psx_info;
 reg psx_info_req;
+`endif
 
 wire resetFromCD;
 reg  cdDownloadReset = 0;
@@ -1012,17 +1135,51 @@ psx
    .interlaced480pHack(status[89]),
    .showGunCrosshairs(status[9]),
    .enableNeGconRumble(status[91]),
+`ifdef MISTER_DE25
+`ifdef PSX_NO_OVERLAYS
+   // fit lever (PSX_DE25.qsf): the FPS, CD-slow, error and LBA text overlays held off
+   .fpscountOn(1'b0),
+   .cdslowOn(1'b0),
+`else
    .fpscountOn(status[28]),
    .cdslowOn(status[59]),
+`endif
+`else
+   .fpscountOn(status[28]),
+   .cdslowOn(status[59]),
+`endif
    .testSeek(status[70]),
    .pauseOnCDSlow(~status[72]),
+`ifdef MISTER_DE25
+`ifdef PSX_NO_OVERLAYS
+   .errorOn(1'b0),
+   .LBAOn(1'b0),
+`else
    .errorOn(status[74]),
    .LBAOn(status[69]),
+`endif
+`else
+   .errorOn(status[74]),
+   .LBAOn(status[69]),
+`endif
    .PATCHSERIAL(0), //.PATCHSERIAL(status[54]),
    .noTexture(status[27]),
+`ifdef MISTER_DE25
+`ifdef PSX_NO_TEXFILTER
+   // fit lever (PSX_DE25.qsf): the texture filter held off
+   .textureFilter(2'b00),
+   .textureFilterStrength(2'b00),
+   .textureFilter2DOff(1'b0),
+`else
    .textureFilter(status[82:81]),
    .textureFilterStrength(status[87:86]),
    .textureFilter2DOff(status[83]),
+`endif
+`else
+   .textureFilter(status[82:81]),
+   .textureFilterStrength(status[87:86]),
+   .textureFilter2DOff(status[83]),
+`endif
    .dither24(status[73]),
    .render24(status[84] && ~hack_480p),
    .drawSlow(status[90]),
@@ -1242,8 +1399,19 @@ psx
    .rewind_active         (0), //(status[27] & joy[15]),
    //cheats
    .cheat_clear(gg_reset),
+`ifdef MISTER_DE25
+`ifdef PSX_NO_CHEATS
+   // fit lever (PSX_DE25.qsf): cheats held off
+   .cheats_enabled(1'b0),
+   .cheat_on(1'b0),
+`else
    .cheats_enabled(~status[6] && ~TURBO_MEM && ~ioctl_download),
    .cheat_on(gg_valid),
+`endif
+`else
+   .cheats_enabled(~status[6] && ~TURBO_MEM && ~ioctl_download),
+   .cheat_on(gg_valid),
+`endif
    .cheat_in(gg_code),
    .cheats_active(gg_active),
 
@@ -1260,6 +1428,7 @@ psx
 
 localparam ROM_START = (65536+131072)*4;
 
+`ifndef MISTER_DE25
 wire         sdr_refresh;
 wire  [31:0] sdr_sdram_din;
 wire  [31:0] sdr_sdram_dout32;
@@ -1289,8 +1458,10 @@ wire  [22:0] sdram_dmafifo_adr;
 wire  [31:0] sdram_dmafifo_data;
 wire         sdram_dmafifo_empty;
 wire         sdram_dmafifo_read;
+`endif
 
 
+`ifndef MISTER_DE25
 wire [20:0] cheats_addr;
 wire cheats_rnw;
 wire [3:0] cheats_be;
@@ -1298,8 +1469,16 @@ wire [31:0] cheats_dout;
 wire cheats_ena;
 wire [31:0] cheats_din;
 wire sdramCh3_done;
+`endif
 
 assign sdram_ack = sdram_readack | sdram_writeack;
+
+`ifdef MISTER_DE25
+// the PLL's locked output is asynchronous to clk_3x: two flops before the SDRAM controller's init
+reg [1:0] sdram_init_sr = 2'b11;
+always @(posedge clk_3x) sdram_init_sr <= {sdram_init_sr[0], ~pll_locked};
+wire sdram_init = sdram_init_sr[1];
+`endif
 
 sdram sdram
 (
@@ -1316,7 +1495,12 @@ sdram sdram
    .SDRAM_CLK  (SDRAM_CLK),
 
    .SDRAM_EN(1),
+`ifdef MISTER_DE25
+	.init(sdram_init),
+	.clk_ph(clk_sdram),
+`else
 	.init(~pll_locked),
+`endif
 	.clk(clk_3x),
 	.clk_base(clk_1x),
 
@@ -1361,6 +1545,7 @@ sdram sdram
 	.dmafifo_read (sdram_dmafifo_read)
 );
 
+`ifndef MISTER_DE25
 wire [31:0] spuram_dataWrite;
 wire [18:0] spuram_Adr;
 wire  [3:0] spuram_be;
@@ -1368,6 +1553,7 @@ wire        spuram_rnw;
 wire        spuram_ena;
 wire [31:0] spuram_dataRead;
 wire        spuram_done;
+`endif
 
 assign spuram_done     = sdram_readack2 | sdram_writeack2;
 
@@ -1444,12 +1630,14 @@ assign DDRAM_CLK = clk_2x;
 
 assign CLK_VIDEO = clk_vid;
 
+`ifndef MISTER_DE25
 wire hs, vs, hbl, vbl, video_interlace, video_isPal, video_fbmode, video_fb24;
 
 wire [2:0] video_hResMode;
 
 wire ce_pix;
 wire [7:0] r,g,b;
+`endif
 
 wire hack_480p = status[89];
 
@@ -1567,7 +1755,9 @@ always_ff @(posedge CLK_VIDEO) if (CE_PIXEL) begin
 	video_aspect.blue <= (vbl || hbl) ? 8'd0 : b;
 	{aspect_x, aspect_y} <= video_isPal ? aspect_ratio_lut_pal[v_total] : aspect_ratio_lut_ntsc[v_total];
 
+`ifndef MISTER_DE25
 	VGA_DISABLE <= fast_forward;
+`endif
 
 	h_pos <= h_pos + 1'd1;
 	if (~old_vb && vbl)
@@ -1639,11 +1829,13 @@ gamma_corr gamma(
 //  127:96          95:64         63:32         31:0
 // Integer values are in BIG endian byte order, so it up to the loader
 // or generator of the code to re-arrange them correctly.
+`ifndef MISTER_DE25
 reg [127:0] gg_code;
 reg gg_valid;
 reg gg_reset;
 reg code_download_1;
 wire gg_active;
+`endif
 always_ff @(posedge clk_1x) begin
 
    gg_reset <= 0;
@@ -1670,6 +1862,17 @@ always_ff @(posedge clk_1x) begin
 	end
 end
 
+`ifdef MISTER_DE25
+// No SNAC on the DE25-Nano build: its block assigns nets declared as wires, which Quartus Prime Pro refuses (a
+// procedural assignment to a wire). The core sees a port with no SNAC device; USER_OUT idles high, as the DE10's
+// does with SNAC off. snacPort1/2 are 0 on this build (above). A divergence, not a fit lever.
+assign USER_OUT          = '1;
+assign irq10Snac         = 1'b0;
+assign receiveBufferSnac = 8'd0;
+assign receiveValidSnac  = 1'b0;
+assign actionNextSnac    = 1'b0;
+assign ack               = 1'b1;
+`else
 wire clk8Snac;
 wire clk9Snac;
 wire oldClk8;
@@ -1913,4 +2116,5 @@ begin
 	end
 end
 
+`endif
 endmodule

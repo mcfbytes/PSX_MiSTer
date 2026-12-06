@@ -1,0 +1,80 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# The PSX core's files for the DE25-Nano build: files.qip's with the sub-qips flattened (this list is what
+# de25/tools/lint-a5.sh reads), and these replaced:
+#   - rtl/pll2.qip and PSX.sv's pll_cfg (Cyclone V PLLs and their reconfiguration) by de25/rtl/pll.sv and pll2.sv
+#     (IOPLLs, de25/core_mhz and de25/vid_mhz);
+#   - rtl/dpram.vhd and rtl/RamMLAB.vhd (altsyncram BIDIR_DUAL_PORT, altdpram) by de25/rtl/psx_ram_a5.vhd and .sv,
+#     the same entities on Agilex 5 RAM forms (tb/de25/psx_ram.sh);
+#   - rtl/SyncRam*.vhd (no instance in the core) are not listed;
+#   - rtl/ddram.sv (no instance) is not listed.
+# Libraries: the core's VHDL names `work.X` and `mem.X`. The Standard edition put a qip's VHDL in the library its
+# basename names; Quartus Prime Pro does not, so every VHDL file names its library here: mem.qip's in mem, the rest
+# in work, and the RAM entities in both (the core instantiates dpram, dpram_dif and RamMLAB from either).
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) rtl/psx_ram_a5.sv ]
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) rtl/psx_ram_a5.vhd ] -library mem
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/SyncFifo.vhd ] -library mem
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/SyncFifoFallThrough.vhd ] -library mem
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/SyncFifoFallThroughMLAB.vhd ] -library mem
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) rtl/psx_ram_a5.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/export.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/divider.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/pGPU.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/mul32u.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/mul9s.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/cheats.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/gpu_fillVram.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/gpu_cpu2vram.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/gpu_vram2vram.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/gpu_vram2cpu.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/gpu_line.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/gpu_rect.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/gpu_poly.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/gpu_pixelpipeline.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/gpu_overlay.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/gpu_dither.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/gpu_videoout_async.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/gpu_videoout_sync.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/gpu_crosshair.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/justifier_sensor.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/gpu_videoout.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/gpu.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/irq.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/pJoypad.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/joypad_pad.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/joypad_mem.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/joypad.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/timer.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/dma.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/exp2.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/pGTE.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/gte_mac0.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/gte_mac123.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/gte_UNRDivide.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/gte.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/mdec.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/cd_xa_zigzag.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/cd_xa.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/cd_top.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/memctrl.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/sio.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/spu_ram.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/spu_gauss.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/spu.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/datacache.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/cpu.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/memorymux.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/memcard.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/statemanager.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/savestates.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/psx_top.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/psx_mister.vhd ] -library work
+# the shared video path's modules the de25.qip does not list (PSX.sv's video_freak and gamma_corr)
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/video_freak.sv ]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/gamma_corr.sv ]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../rtl/sdram.sv ]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../rtl/savestate_ui.sv ]
+set_global_assignment -name VERILOG_FILE       [file join $::quartus(qip_path) ../rtl/hps_ext.v ]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) rtl/pll.sv ]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) rtl/pll2.sv ]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../PSX.sv ]
+set_global_assignment -name SDC_FILE [file join $::quartus(qip_path) ../PSX_DE25.sdc ]
