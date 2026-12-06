@@ -23,10 +23,17 @@ module sdram
 	input              init,        // reset to initialize RAM
 	input              clk,         // clock ~100MHz
 	input              clk_base,    // clock ~33MHz
+`ifdef MISTER_DE25
+	input              clk_ph,      // clk at the phase SDRAM_CLK needs (the core's pll, de25/core_mhz)
+`endif
                       
 	input              SDRAM_EN,    // Set all output SDRAM_* signals to Z ASAP if SDRAM2_EN is 0 
    
+`ifdef MISTER_DE25
+	inout      [15:0]  SDRAM_DQ,    // 16 bit bidirectional data bus
+`else
 	inout  reg [15:0]  SDRAM_DQ,    // 16 bit bidirectional data bus
+`endif
 	output reg [12:0]  SDRAM_A,     // 13 bit multiplexed address bus
 	output             SDRAM_DQML,  // two byte masks
 	output             SDRAM_DQMH,  // 
@@ -93,7 +100,16 @@ localparam BURST_LENGTH        = 8;
 // as bursts of 2 can be done back-to-back, this does not have any latency or bandwidth penalty compared to full 8 word burst
 localparam BURST_CODE          = 3'b001;   
 localparam ACCESS_TYPE         = 1'b0;     // 0=sequential, 1=interleaved
+`ifdef MISTER_DE25
+`ifdef MISTER_DE25_SDRAM_CL3
+// Bench: the DE25's IS42VM16320G-6 is rated for CL2 down to 10 ns and clk_3x is 9.85 ns; this selects CL3.
+localparam CAS_LATENCY         = 3'd3;
+`else
+localparam CAS_LATENCY         = 3'd2;
+`endif
+`else
 localparam CAS_LATENCY         = 3'd2;     // 2 for < 100MHz, 3 for >100MHz
+`endif
 localparam OP_MODE             = 2'b00;    // only 00 (standard operation) allowed
 localparam NO_WRITE_BURST      = 1'b1;     // 0= write burst enabled, 1=only single access write
 localparam MODE                = {3'b000, NO_WRITE_BURST, OP_MODE, CAS_LATENCY, ACCESS_TYPE, BURST_CODE};
@@ -114,6 +130,14 @@ wire [2:0] CMD_LOAD_MODE       = 3'b000;
 reg [13:0] refresh_count = startup_refresh_max - sdram_startup_cycles;
 reg  [2:0] command;
 reg        chip;
+
+`ifdef MISTER_DE25
+// SDRAM_DQ is a wire on this board: the output data and its enable are registers. The DE10's SDRAM_DQ register
+// drives saved_data[15:0] in STATE_RW1 of a write and saved_data[31:16] in STATE_RW2, 'Z otherwise.
+reg [15:0] dq_out;
+reg        dq_oe = 0;
+assign SDRAM_DQ = dq_oe ? dq_out : 16'bZ;
+`endif
 
 localparam STATE_STARTUP = 0;
 localparam STATE_WAIT    = 1;
@@ -217,6 +241,12 @@ reg       dma_reqprocessed_ramclock = 0;
 reg  [3:0] state = STATE_STARTUP;
 
 reg ch1_rq, ch2_rq, ch3_rq, refreshForce_req;
+`ifdef MISTER_DE25
+// DE25: a ch1/ch2 pulse is taken by its rising edge as clk sees it, in that same cycle: no clk3xIndex here.
+reg  ch1_req_d = 0, ch2_req_d = 0;
+wire ch1_rise = ch1_req & ~ch1_req_d;
+wire ch2_rise = ch2_req & ~ch2_req_d;
+`endif
 reg saved_wr;
 reg saved_128read = 0;
 
@@ -235,8 +265,17 @@ always @(posedge clk) begin
    clk1xToggle3X_1 <= clk1xToggle3X;
    clk3xIndex      <= clk1xToggle3X_1 == clk1xToggle;
 	
+`ifdef MISTER_DE25
+	// The latch keeps a request that finds the controller busy; IDLE takes the edge itself or the latch,
+	// in the cycle the DE10 takes the pulse, and clears the latch (the later assignment wins).
+	ch1_req_d <= ch1_req;
+	ch2_req_d <= ch2_req;
+	ch1_rq <= ch1_rq | ch1_rise;
+	ch2_rq <= ch2_rq | ch2_rise;
+`else
 	ch1_rq <= ch1_rq | (ch1_req & clk3xIndex);
 	ch2_rq <= ch2_rq | (ch2_req & clk3xIndex);
+`endif
 	ch3_rq <= ch3_rq | (ch3_req & clk3xIndex);
    
    ch3buf_addr <= ch3_addr;
@@ -301,7 +340,12 @@ always @(posedge clk) begin
 	if(data_ready_delay3[6]) ch3_dout[31:16]    <= dq_reg;
 	if(data_ready_delay3[2]) ch3_ready_ramclock <= 1;
 
+`ifdef MISTER_DE25
+	dq_out <= (state == STATE_RW1) ? saved_data[15:0] : saved_data[31:16];
+	dq_oe  <= SDRAM_EN && ((state == STATE_RW1 && saved_wr) || state == STATE_RW2);
+`else
 	SDRAM_DQ <= 16'bZ;
+`endif
    
    if (SDRAM_EN) begin
    
@@ -438,7 +482,11 @@ always @(posedge clk) begin
                state        <= STATE_WAIT;
                dmafifo_read <= 1'b1;
                lastbank     <= dmafifo_adr[20:10];
+`ifdef MISTER_DE25
+            end else if(ch1_rise | ch1_rq) begin
+`else
             end else if(ch1_req | ch1_rq) begin
+`endif
                {cas_addr[12:9],SDRAM_BA,SDRAM_A,cas_addr[8:0]} <= {2'b00, 1'b1, ch1_addr[25:1]};
                chip         <= ch1_addr[26];
                saved_data   <= ch1_din;
@@ -461,7 +509,11 @@ always @(posedge clk) begin
                
                saved_128read <= ch1_dma | ch1_cache;
                
+`ifdef MISTER_DE25
+            end else if(ch2_rise | ch2_rq) begin
+`else
             end else if(ch2_req | ch2_rq) begin
+`endif
                {cas_addr[12:9],SDRAM_BA,SDRAM_A,cas_addr[8:0]} <= {~ch2_be[1:0], ch2_rnw, ch2_addr[25:1]};
                chip       <= ch2_addr[26];
                saved_data <= ch2_din;
@@ -490,7 +542,9 @@ always @(posedge clk) begin
             SDRAM_A <= cas_addr;
             if(saved_wr) begin
                command  <= CMD_WRITE;
+`ifndef MISTER_DE25
                SDRAM_DQ <= saved_data[15:0];
+`endif
                if(!ch) begin
                   ch1_ready_ramclock  <= 1;
                   state <= STATE_IDLE_2;
@@ -512,7 +566,9 @@ always @(posedge clk) begin
             if(ch == 1) begin
                SDRAM_A[0]           <= 1;
                command              <= CMD_WRITE;
+`ifndef MISTER_DE25
                SDRAM_DQ             <= saved_data[31:16];
+`endif
                SDRAM_A[12:11]       <= ~saved_be[3:2];
                if(~dmafifo_empty && (lastbank == dmafifo_adr[20:10])) begin
                   cas_addr[8:0]     <= dmafifo_adr[9:1];
@@ -529,7 +585,9 @@ always @(posedge clk) begin
                SDRAM_A[10]          <= 1;
                SDRAM_A[0]           <= 1;
                command              <= CMD_WRITE;
+`ifndef MISTER_DE25
                SDRAM_DQ             <= saved_data[31:16];
+`endif
                SDRAM_A[12:11]       <= ~saved_be[3:2];
                ch3_ready_ramclock   <= 1;
             end
@@ -541,14 +599,20 @@ always @(posedge clk) begin
          refresh_count <= startup_refresh_max - sdram_startup_cycles;
       end
    end
+`ifndef MISTER_DE25
 	else begin
 		SDRAM_A <= 'Z;
 		SDRAM_BA <= 'Z;
 		command <= 'Z;
 		chip <= 'Z;
 	end   
+`endif
 end
 
+`ifdef MISTER_DE25
+// SDRAM_EN is 1 on this board's one SDRAM: the DE10's tri-state of the bus for a second, absent SDRAM is not built.
+de25_sdram_clk sdramclk(.clk(clk_ph), .SDRAM_CLK(SDRAM_CLK));
+`else
 altddio_out
 #(
 	.extend_oe_disable("OFF"),
@@ -573,5 +637,6 @@ sdramclk_ddr
 	.sclr(1'b0),
 	.sset(1'b0)
 );
+`endif
 
 endmodule
