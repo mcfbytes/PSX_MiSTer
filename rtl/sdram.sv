@@ -24,7 +24,7 @@ module sdram
 	input              clk,         // clock ~100MHz
 	input              clk_base,    // clock ~33MHz
 `ifdef MISTER_DE25
-	input              clk_ph,      // clk at the phase SDRAM_CLK needs (the core's pll, de25/core_mhz)
+	input              clk_ph,      // clk at the phase SDRAM_CLK needs (the core's pll, de25/core_casc)
 `endif
                       
 	input              SDRAM_EN,    // Set all output SDRAM_* signals to Z ASAP if SDRAM2_EN is 0 
@@ -102,7 +102,7 @@ localparam BURST_CODE          = 3'b001;
 localparam ACCESS_TYPE         = 1'b0;     // 0=sequential, 1=interleaved
 `ifdef MISTER_DE25
 `ifdef MISTER_DE25_SDRAM_CL3
-// Bench: the DE25's IS42VM16320G-6 is rated for CL2 down to 10 ns and clk_3x is 9.85 ns; this selects CL3.
+// Bench: the DE25's IS42VM16320G-6 is rated for CL2 down to 10 ns and clk_3x is 9.84 ns; this selects CL3.
 localparam CAS_LATENCY         = 3'd3;
 `else
 localparam CAS_LATENCY         = 3'd2;

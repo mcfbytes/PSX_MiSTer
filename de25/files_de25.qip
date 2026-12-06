@@ -2,7 +2,7 @@
 # The PSX core's files for the DE25-Nano build: files.qip's with the sub-qips flattened (this list is what
 # de25/tools/lint-a5.sh reads), and these replaced:
 #   - rtl/pll2.qip and PSX.sv's pll_cfg (Cyclone V PLLs and their reconfiguration) by de25/rtl/pll.sv and pll2.sv
-#     (IOPLLs, de25/core_mhz and de25/vid_mhz);
+#     (IOPLLs, de25/core_casc and de25/vid_mhz);
 #   - rtl/dpram.vhd and rtl/RamMLAB.vhd (altsyncram BIDIR_DUAL_PORT, altdpram) by de25/rtl/psx_ram_a5.vhd and .sv,
 #     the same entities on Agilex 5 RAM forms (tb/de25/psx_ram.sh);
 #   - rtl/SyncRam*.vhd (no instance in the core) are not listed;

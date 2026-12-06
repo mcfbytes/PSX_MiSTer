@@ -19,22 +19,27 @@
 `default_nettype none
 
 // CONTRACT. The module PSX.sv instantiates as `pll` under MISTER_DE25, with its ports. It wraps de25_pll_core, an
-// IOPLL made by de25/ip/make-ip.sh for de25/core_mhz: outclk_0 clk_1x, outclk_1 clk_2x, outclk_2 clk_3x, outclk_3
-// clk_3x at +90 degrees, the SDRAM clock (de25_sdram_clk in rtl/sdram.sv). The IOPLL is Integer-N from the 50 MHz
-// reference with no reconfiguration, so the frequencies are VCO 812.5 MHz / 24, 12, 8 (33.854167, 67.708333,
-// 101.5625 MHz): the DE10's 1:2:3 ratios exactly, the DE10's 33.8688 MHz 432 ppm slow. de25/core_mhz names those
-// exact quotients so the IP cannot trade the ratios for a closer single output.
-// Its reset: refclk is CLK_50M, de25_top's stage-2 clock (V16 through the gate that fab_clk_en opens on the first
-// FABRIC_CTRL.RELEASE), so it has no edge before the release. `por` starts at its configuration value (all ones)
-// and counts down on refclk, so the IOPLL is held in reset from configuration until 15 reference cycles after the
-// release, and locks to a running reference. PSX.sv ties `rst` to 0 and emu has no stage-2 reset port, so a warm
-// reboot does not reset this PLL: it keeps running, as the DE10's does.
+// IOPLL made by de25/ip/make-ip.sh from de25/core_casc: outclk_0 clk_1x, outclk_1 clk_2x, outclk_2 clk_3x, outclk_3
+// clk_3x at +180 degrees, the SDRAM clock (de25_sdram_clk in rtl/sdram.sv).
+// Its reference is not the board's 50 MHz, from which one Integer-N IOPLL gets no closer than 432 ppm to the DE10's
+// 33.8688 MHz. It is the framework's PLL_CASCCLK, a third output of pll_pix (VCO 2970 MHz / 57 = 52.105263 MHz;
+// Quartus's core clock network cascading), and this IOPLL is * 39 / 60, 30, 20: 33.868421, 67.736842 and
+// 101.605263 MHz, the DE10's 1:2:3 ratios exactly and its 33.8688 MHz 11.2 ppm slow. The clocks are right only
+// while pll_pix makes 148.5 MHz, which the framework fixes.
+// Its reset and start: clk_fab is CLK_50M, de25_top's stage-2 clock (V16 through the gate that fab_clk_en opens on
+// the first FABRIC_CTRL.RELEASE), with no edge before the release. `por` starts at its configuration value (all
+// ones) and counts down on it, so the IOPLL is in reset from configuration until 15 cycles after the release.
+// pll_pix leaves its reset on the same clock's third edge and locks; permit_cal is its locked, and the IOPLL
+// calibrates only once it is high (the tool requires the connection: synthesis error 20181 without it). PSX.sv ties
+// `rst` to 0 and a warm reboot resets neither PLL, so the core clocks run through one, as the DE10's do.
 // `por` has no reset input by design: it is this clock's power-on reset.
 
 module pll
 (
-	input  wire refclk,
+	input  wire refclk,     // PLL_CASCCLK
 	input  wire rst,
+	input  wire clk_fab,    // CLK_50M, for por
+	input  wire permit_cal, // PLL_CASCLOCKED
 	output wire outclk_0,
 	output wire outclk_1,
 	output wire outclk_2,
@@ -43,10 +48,10 @@ module pll
 );
 
 reg [3:0] por = 4'hF;
-always @(posedge refclk) if (por != 4'd0) por <= por - 4'd1;
+always @(posedge clk_fab) if (por != 4'd0) por <= por - 4'd1;
 
-de25_pll_core pll_core(.refclk(refclk), .rst(rst | (por != 4'd0)), .outclk_0(outclk_0), .outclk_1(outclk_1),
-	.outclk_2(outclk_2), .outclk_3(outclk_3), .locked(locked));
+de25_pll_core pll_core(.refclk(refclk), .rst(rst | (por != 4'd0)), .permit_cal(permit_cal), .outclk_0(outclk_0),
+	.outclk_1(outclk_1), .outclk_2(outclk_2), .outclk_3(outclk_3), .locked(locked));
 
 endmodule
 
