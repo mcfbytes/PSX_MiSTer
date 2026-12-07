@@ -397,8 +397,8 @@ transaction unfinished, which is the danger the gate exists for.
 
 ## Measured performance
 
-Measured on a DE10-Nano, 2026-11-22..24 (milestones M0-M7). The full records live in the greenfield rewrite's
-`harness/rig/ocram-m*-measured.md`.
+Measured on a DE10-Nano, 2026-11-22..24 (milestones M0-M7). The full records are kept
+with the host software that took them.
 
 There are four different rates here, and they are easy to mix up. Every consumer rate is per consumer; consumers
 share the master at record granularity, so two running together split one budget (below).
@@ -458,7 +458,7 @@ share the master at record granularity, so two running together split one budget
 - Read bursts and a multi-word crossing: designed in prose only.
 - The SECTOR tier and `hps_ocram_rx.sv`: benched only (`tb/ocram_tb.sv`, `tb/sfeed_tb.sv`), not fitted, not run on
   hardware.
-- A greenfield host driving a real core's menu over the ring on hardware (the probe has; the host path is in diagnosis).
+- An alternative Main host driving a real core's menu over the ring on hardware (the probe has; the host path is in diagnosis).
 - A stock Main host.
 - A warm reset with `warmramgrp.enable` cleared: stock U-Boot hangs on a hardware warm reset with or without this
   tier, so every restore is a cold reboot.
