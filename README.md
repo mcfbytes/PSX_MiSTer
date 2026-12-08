@@ -226,3 +226,67 @@ MDEC   : 90%
 CD     : 90%
 - accurate CD access model for correct seek times should be added
 - drive and controller logic should be seperated
+
+## DE25-Nano (Terasic, Agilex 5)
+
+This fork also builds the core for the Terasic DE25-Nano, on the DE25 framework from
+[mcfbytes/Template_MiSTer `de25-framework`](https://github.com/mcfbytes/Template_MiSTer/tree/de25-framework).
+It is a test build. Everything above describes the DE10-Nano core; the DE25 build changes `PSX.sv` only inside
+`MISTER_DE25` blocks, and the DE10 project builds the same text as before.
+
+**Build.** Quartus Prime Pro 26.3, in the framework's pinned container; one build at a time:
+
+```sh
+de25/tools/fetch-baseline.sh      # once: Altera's baseline at the pinned commit
+de25/tools/build.sh PSX_DE25      # writes output_files/PSX_DE25.core.rbf and PSX_DE25.core.json
+```
+
+See [`de25/README.md`](de25/README.md) for the steps, the licence variables and the reports.
+
+**Release files.** Each `de25-psx-YYYYMMDD` pre-release carries `PSX_DE25.core.rbf` and its manifest
+`PSX_DE25.core.json`. Copy both to `_Console` on a DE25 card under one name: `_Console/PSX_YYYYMMDD.rbf` and
+`_Console/PSX_YYYYMMDD.json`. The BIOS goes in `games/PSX`, as on the DE10-Nano.
+
+**Clocks.** The board's PLLs are integer-N from 50 MHz and cannot be retuned while the core runs.
+
+- Core clocks: cascaded from a third output of the HDMI pixel PLL (`de25/core_casc`): 33.868421, 67.736842 and
+  101.605263 MHz. That is 11.2 ppm below the DE10's 33.8688 MHz, with the 1:2:3 ratios exact. One PLL from 50 MHz
+  gets no closer than 432 ppm.
+- Video clock, NTSC: 53.693182 MHz (`de25/vid_mhz`), +0.13 ppm against the DE10.
+- Video clock, PAL: 53.205128 MHz from a second fixed PLL (`de25/vid_alt_mhz`), +32 ppm against the DE10's
+  53.203425 MHz. A glitch-free clock switch picks the rate from the disc's region while the core runs.
+
+**Memory.**
+
+- SDRAM: the board's own 128 MB of 1.8 V SDRAM (two IS42VM16320G-6); no add-on module. CAS latency 2 and the DE10's
+  request latency (4, 5 and 2 core cycles for a read, a cache line and a write). SDRAM clock: the 101.6 MHz clock at
+  4921 ps, 180 degrees.
+- DDRAM2: the fabric-side LPDDR4, the core's own workspace. It holds the GPU's video RAM, the frames the core draws,
+  SPU RAM, the memory-card mirrors and rewind. The savestate slots stay in `DDRAM` (HPS memory), where Main reads
+  them. The LPDDR4 calibrates at each core load, about 1.2 s, and the core is held in reset until then.
+
+**Missing against the DE10-Nano.**
+
+- No fast-forward, and no debug video-clock retune: both retune the video PLL on the DE10.
+- The "DDR3 Framebuffer" debug option garbles the picture. It is off by default and not needed for play.
+- HDMI output is the 1080p60 family only: the framework's pixel clock is fixed at 148.5 MHz.
+- SNAC, analog video and direct video are not built.
+
+**Run on a board.** One DE25-Nano, owner's bench:
+
+- 2026-12-06, the build before the cascade (core clock from one PLL, 432 ppm slow): Castlevania: Symphony of the
+  Night (USA) plays with picture and sound; savestates and the memory card work; a PAL disc switches the video clock
+  to 53.205 MHz and an NTSC disc back to 53.693 MHz.
+- 2026-12-06, the cascade build (tag `de25-psx-20261206`): the same game boots and plays with picture and sound, and
+  takes a savestate. MemTest at this core's SDRAM clock, phase and CAS latency ran without an error.
+- 2026-12-08, the same build on a freshly written DE25 test card: FMV and play fine, and a memory-card save
+  written to the SD card.
+
+Not yet run: a PAL disc on the cascade build, more than one board, long sessions.
+
+Framework documents:
+[DE25.md](https://github.com/mcfbytes/Template_MiSTer/blob/de25-framework/docs/DE25.md),
+[de25/README.md](https://github.com/mcfbytes/Template_MiSTer/blob/de25-framework/de25/README.md),
+[DE25_PLL.md](https://github.com/mcfbytes/Template_MiSTer/blob/de25-framework/docs/DE25_PLL.md) (PLL limits and the
+cascade),
+[DE25-PIXEL-CLOCK.md](https://github.com/mcfbytes/Template_MiSTer/blob/de25-framework/docs/DE25-PIXEL-CLOCK.md).
