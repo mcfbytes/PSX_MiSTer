@@ -92,7 +92,7 @@ set_global_assignment -name IP_FILE de25/ip/de25_pll_ddr.ip
 set_global_assignment -name IP_FILE de25/ip/de25_pll_pix.ip
 set_global_assignment -name IP_FILE de25/ip/de25_pll_audio.ip
 set_global_assignment -name IP_FILE de25/ip/de25_pll_core.ip
-# de25/core_up: the core's pll cascaded from pll_up on BF23, both at IO96B sites (33.868421 MHz, -11.2 ppm)
+# de25/core_up: the core's pll cascaded from pll_up on BF23, both at IO96B sites (33.868802 MHz, +0.05 ppm)
 set_global_assignment -name VERILOG_MACRO "MISTER_DE25_UP=1"
 set_global_assignment -name IP_FILE de25/ip/de25_pll_up.ip
 set_global_assignment -name IP_FILE de25/ip/de25_pll_vid.ip

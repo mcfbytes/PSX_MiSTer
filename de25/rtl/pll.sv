@@ -23,7 +23,7 @@
 
 module pll
 (
-	input  wire refclk,     // PLL_UPCLK: pll_up's 52.105263 MHz
+	input  wire refclk,     // PLL_UPCLK: pll_up's 28.295455 MHz
 	input  wire rst,
 	input  wire clk_fab,    // CLK_50M, for por
 	input  wire permit_cal, // PLL_UPLOCKED

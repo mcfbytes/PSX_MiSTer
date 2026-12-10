@@ -253,10 +253,11 @@ See [`de25/README.md`](de25/README.md) for the steps, the licence variables and 
 **Clocks.** The board's PLLs are integer-N from 50 MHz, and the core's are fixed while it runs. All of them take
 BF23, so a video mode change or a pixel-clock trim does not reach them.
 
-- Core clocks: cascaded from `pll_up`, a small PLL of the framework's on BF23 (`de25/core_up`): 50 MHz × 297 ÷ 5 ÷ 57
-  = 52.105263 MHz, then × 39 ÷ 60, 30 and 20 = 33.868421, 67.736842 and 101.605263 MHz. That is 11.2 ppm below the
-  DE10's 33.8688 MHz, with the 1:2:3 ratios exact: the figures of the `de25-psx-20261206` release, which took the
-  same reference from the HDMI pixel PLL. One PLL from 50 MHz gets no closer than 432 ppm.
+- Core clocks: cascaded from `pll_up`, a small PLL of the framework's on BF23 (`de25/core_up`): 50 MHz × 249 ÷ 4 ÷
+  110 = 28.295455 MHz, then × 79 ÷ 66, 33 and 22 = 33.868802, 67.737603 and 101.606405 MHz. That is 0.05 ppm above
+  the DE10's 33.8688 MHz, with the 1:2:3 ratios exact. This branch is a comparison build: the `de25-psx-20261206`
+  release and the branch `de25-psx-routea` run 11.2 ppm below the DE10. One PLL from 50 MHz gets no closer than
+  432 ppm.
 - Video clock, NTSC: 53.693182 MHz (`de25/vid_mhz`), +0.13 ppm against the DE10.
 - Video clock, PAL: 53.205128 MHz from a second fixed PLL (`de25/vid_alt_mhz`), +32 ppm against the DE10's
   53.203425 MHz. A glitch-free clock switch picks the rate from the disc's region while the core runs.
