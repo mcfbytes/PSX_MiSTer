@@ -27,7 +27,7 @@
 
 module pll2
 (
-	input  wire refclk,    // emu's PLL_REFCLK: V16 running from user mode
+	input  wire refclk,    // emu's PLL_REFCLK: BF23 running from user mode
 	input  wire rst,       // emu's PLL_REFRST
 	input  wire clk_fab,   // emu's CLK_50M: its first edges are the fabric's release
 	input  wire pal,       // 1 selects the PAL rate (PSX.sv's isPal, a register; any clock domain)

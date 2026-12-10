@@ -66,20 +66,16 @@ wire clk_3x;
 wire clk_vid;
 
 `ifdef MISTER_DE25
-// The DE25-Nano's IOPLLs are Integer-N with no reconfiguration (de25/core_casc, de25/vid_mhz): clk_1x, clk_2x and
-// clk_3x at 33.868421, 67.736842 and 101.605263 MHz (the 1:2:3 ratios exact, 11.2 ppm below the DE10's) from a
-// reference pll_pix makes (de25/rtl/pll.sv), clk_3x again at +180 degrees for SDRAM_CLK, and clk_vid from one of
-// two fixed IOPLLs, selected by isPal as the DE10's pll_cfg retunes pll2: NTSC's 53.693182 MHz (the DE10's to
-// 0.2 ppm) or PAL's 53.205128 MHz (32 ppm above the DE10's). The DE10's fast-forward retune is not built
-// (de25/rtl/pll2.sv).
+// The DE25-Nano's clocks (README.md, "DE25-Nano"; docs/DE25_PLL.md): the core's from the framework's pll_up on
+// BF23 (de25/core_up), clk_vid from one of two fixed IOPLLs (de25/rtl/pll2.sv). Nothing here follows pll_pix or V16.
 wire clk_sdram;
 
 pll pll
 (
-	.refclk(PLL_CASCCLK),
+	.refclk(PLL_UPCLK),
 	.rst(0),
 	.clk_fab(CLK_50M),
-	.permit_cal(PLL_CASCLOCKED),
+	.permit_cal(PLL_UPLOCKED),
 	.outclk_0(clk_1x),
 	.outclk_1(clk_2x),
 	.outclk_2(clk_3x),

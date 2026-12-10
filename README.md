@@ -231,6 +231,9 @@ CD     : 90%
 
 This fork also builds the core for the Terasic DE25-Nano, on the DE25 framework from
 [mcfbytes/Template_MiSTer `de25-framework`](https://github.com/mcfbytes/Template_MiSTer/tree/de25-framework).
+This branch is on the framework's route A ([docs/DE25-VIDEO-INTERFACE.md](docs/DE25-VIDEO-INTERFACE.md)): the HDMI
+pixel PLL alone runs from pin V16, which the framework retunes and trims, and every clock the core sees comes from
+pin BF23, which nothing moves.
 It is a test build. Everything above describes the DE10-Nano core; the DE25 build changes `PSX.sv` only inside
 `MISTER_DE25` blocks, and the DE10 project builds the same text as before.
 
@@ -247,14 +250,17 @@ See [`de25/README.md`](de25/README.md) for the steps, the licence variables and 
 `PSX_DE25.core.json`. Copy both to `_Console` on a DE25 card under one name: `_Console/PSX_YYYYMMDD.rbf` and
 `_Console/PSX_YYYYMMDD.json`. The BIOS goes in `games/PSX`, as on the DE10-Nano.
 
-**Clocks.** The board's PLLs are integer-N from 50 MHz and cannot be retuned while the core runs.
+**Clocks.** The board's PLLs are integer-N from 50 MHz, and the core's are fixed while it runs. All of them take
+BF23, so a video mode change or a pixel-clock trim does not reach them.
 
-- Core clocks: cascaded from a third output of the HDMI pixel PLL (`de25/core_casc`): 33.868421, 67.736842 and
-  101.605263 MHz. That is 11.2 ppm below the DE10's 33.8688 MHz, with the 1:2:3 ratios exact. One PLL from 50 MHz
-  gets no closer than 432 ppm.
+- Core clocks: cascaded from `pll_up`, a small PLL of the framework's on BF23 (`de25/core_up`): 50 MHz × 297 ÷ 5 ÷ 57
+  = 52.105263 MHz, then × 39 ÷ 60, 30 and 20 = 33.868421, 67.736842 and 101.605263 MHz. That is 11.2 ppm below the
+  DE10's 33.8688 MHz, with the 1:2:3 ratios exact: the figures of the `de25-psx-20261206` release, which took the
+  same reference from the HDMI pixel PLL. One PLL from 50 MHz gets no closer than 432 ppm.
 - Video clock, NTSC: 53.693182 MHz (`de25/vid_mhz`), +0.13 ppm against the DE10.
 - Video clock, PAL: 53.205128 MHz from a second fixed PLL (`de25/vid_alt_mhz`), +32 ppm against the DE10's
   53.203425 MHz. A glitch-free clock switch picks the rate from the disc's region while the core runs.
+- Nine of the device's eleven PLLs are used; the sites are in [docs/DE25_PLL.md](docs/DE25_PLL.md), section 1.1.
 
 **Memory.**
 
@@ -269,7 +275,8 @@ See [`de25/README.md`](de25/README.md) for the steps, the licence variables and 
 
 - No fast-forward, and no debug video-clock retune: both retune the video PLL on the DE10.
 - The "DDR3 Framebuffer" debug option garbles the picture. It is off by default and not needed for play.
-- HDMI output is the 1080p60 family only: the framework's pixel clock is fixed at 148.5 MHz.
+- HDMI modes other than the 1080p60 family need a host that sends the pixel PLL's counters as route A takes them
+  ([docs/DE25-VIDEO-INTERFACE.md](docs/DE25-VIDEO-INTERFACE.md), section 2). Otherwise the picture stays at 148.5 MHz.
 - SNAC, analog video and direct video are not built.
 
 **Run on a board.** One DE25-Nano, owner's bench:
@@ -282,7 +289,8 @@ See [`de25/README.md`](de25/README.md) for the steps, the licence variables and 
 - 2026-12-08, the same build on a freshly written DE25 test card: FMV and play fine, and a memory-card save
   written to the SD card.
 
-Not yet run: a PAL disc on the cascade build, more than one board, long sessions.
+Not yet run: anything of this branch (route A, the `pll_up` cascade, `pll_ddr` at `IOPLL_X1_Y3_N346`); a PAL disc
+on the cascade build, more than one board, long sessions.
 
 Framework documents:
 [DE25.md](https://github.com/mcfbytes/Template_MiSTer/blob/de25-framework/docs/DE25.md),

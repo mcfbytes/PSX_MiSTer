@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # The PSX core's own constraints on the DE25-Nano (PSX.sdc's, with this board's clock names): read after the shell's.
-# The core's clocks: de25_pll_core outclk0 clk_1x, outclk1 clk_2x, outclk2 clk_3x, outclk3 clk_3x at +90 degrees
+# The core's clocks: de25_pll_core outclk0 clk_1x, outclk1 clk_2x, outclk2 clk_3x, outclk3 clk_3x at 180 degrees
 # (SDRAM_CLK only), one VCO, so the three are related and timed as such (as the DE10's one pll). clk_vid is one of
 # two more IOPLLs, de25_pll_vid (NTSC) or de25_pll_vid_alt (PAL), through a selector (de25/rtl/pll2.sv): asynchronous
 # to the core's, as PSX.sdc's false paths make the DE10's pll2. de25_lw.sdc puts every clock under emu in one group
