@@ -297,8 +297,8 @@ BF23, so a video mode change or a pixel-clock trim does not reach them.
   core's PLLs lost lock in no run. With a development Main that sends route A's video-mode requests, the pixel
   clock followed the core's frame rate under `vsync_adjust=2`.
 
-Not yet run on this build: savestates and the memory card (run on the builds above), a PAL disc, more than one
-board, long sessions.
+Not yet run on this build: a game played, savestates and the memory card (run on the builds above), a PAL disc,
+more than one board, long sessions.
 
 Framework documents:
 [DE25.md](https://github.com/mcfbytes/Template_MiSTer/blob/de25-framework/docs/DE25.md),
