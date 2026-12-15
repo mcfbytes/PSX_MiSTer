@@ -255,9 +255,8 @@ BF23, so a video mode change or a pixel-clock trim does not reach them.
 
 - Core clocks: cascaded from `pll_up`, a small PLL of the framework's on BF23 (`de25/core_up`): 50 MHz × 249 ÷ 4 ÷
   110 = 28.295455 MHz, then × 79 ÷ 66, 33 and 22 = 33.868802, 67.737603 and 101.606405 MHz. That is 0.05 ppm above
-  the DE10's 33.8688 MHz, with the 1:2:3 ratios exact. This branch is a comparison build: the `de25-psx-20261206`
-  release and the branch `de25-psx-routea` run 11.2 ppm below the DE10. One PLL from 50 MHz gets no closer than
-  432 ppm.
+  the DE10's 33.8688 MHz, with the 1:2:3 ratios exact. The `de25-psx-20261206` release ran 11.2 ppm below the DE10
+  (297 ÷ 5 ÷ 57, then × 39 ÷ 60, 30 and 20, from the HDMI pixel PLL). One PLL from 50 MHz gets no closer than 432 ppm.
 - Video clock, NTSC: 53.693182 MHz (`de25/vid_mhz`), +0.13 ppm against the DE10.
 - Video clock, PAL: 53.205128 MHz from a second fixed PLL (`de25/vid_alt_mhz`), +32 ppm against the DE10's
   53.203425 MHz. A glitch-free clock switch picks the rate from the disc's region while the core runs.
@@ -289,9 +288,17 @@ BF23, so a video mode change or a pixel-clock trim does not reach them.
   takes a savestate. MemTest at this core's SDRAM clock, phase and CAS latency ran without an error.
 - 2026-12-08, the same build on a freshly written DE25 test card: FMV and play fine, and a memory-card save
   written to the SD card.
+- 2026-12-10, route A with the core clocks still at the earlier 11.2 ppm setting (commit `0f40329`): every PLL
+  locked and none lost lock; the NTSC frame rate counted against BF23 was 59.8173 Hz, the rate its video clock
+  gives.
+- 2026-12-15, this build (commit `ce03a4e`) and a bench build of it with clock meters: it loads and every PLL
+  locks. Each clock counted against BF23, two runs of 512 windows (43 s each): the core clock 33.868802 MHz, within
+  0.01 ppm of its counters, and the video, audio and DDR clocks within 0.01 ppm of theirs. `pll_up` and the
+  core's PLLs lost lock in no run. With a development Main that sends route A's video-mode requests, the pixel
+  clock followed the core's frame rate under `vsync_adjust=2`.
 
-Not yet run: anything of this branch (route A, the `pll_up` cascade, `pll_ddr` at `IOPLL_X1_Y3_N346`); a PAL disc
-on the cascade build, more than one board, long sessions.
+Not yet run on this build: savestates and the memory card (run on the builds above), a PAL disc, more than one
+board, long sessions.
 
 Framework documents:
 [DE25.md](https://github.com/mcfbytes/Template_MiSTer/blob/de25-framework/docs/DE25.md),
