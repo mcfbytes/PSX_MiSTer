@@ -42,3 +42,4 @@ c5_pin_model_dump.txt
 /qdb/
 /tmp-clearbox/
 /.quartus-run/
+__pycache__/
