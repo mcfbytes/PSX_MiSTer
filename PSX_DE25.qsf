@@ -71,6 +71,9 @@ set_global_assignment -name VERILOG_MACRO "MISTER_SMALL_HRES=1"
 # Bench only: the SDRAM at CAS latency 3 in place of the DE10's 2 (rtl/sdram.sv; one more clk_1x cycle an access).
 #set_global_assignment -name VERILOG_MACRO "MISTER_DE25_SDRAM_CL3=1"
 
+# If the fit fails for room: smaller logic at the cost of timing margin, no function lost (de25/NOTES.md). Try it first.
+#set_global_assignment -name OPTIMIZATION_MODE "AGGRESSIVE AREA"
+
 # Fit levers, in the order to try them, ALL OFF for the first fit (each a one-line uncomment):
 # 1. the FPS, CD-slow, error and LBA text overlays held off (PSX.sv; about 190 ALMs on the DE10)
 #set_global_assignment -name VERILOG_MACRO "PSX_NO_OVERLAYS=1"

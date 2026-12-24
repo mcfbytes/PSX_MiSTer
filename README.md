@@ -297,10 +297,13 @@ BF23, so a video mode change or a pixel-clock trim does not reach them.
   core's PLLs lost lock in no run. With a development Main that sends route A's video-mode requests, the pixel
   clock followed the core's frame rate under `vsync_adjust=2`.
 
-The branch has moved to the framework of 2026-12-23 (Template_MiSTer `152b982`) since that build, with the same macros,
-clocks and memory settings. It also makes "480i to 480p Hack" behave as on the DE10-Nano: in the builds above the
-vertical crop, "Fixed VBlank" and "Render 24 Bit" options stayed in force beside it. No build of this has run on a
-board yet.
+**Since that build**, none of it built or run on a board yet:
+
+- The framework of 2026-12-23 (Template_MiSTer `152b982`), with the same clocks.
+- "480i to 480p Hack" behaves as on the DE10-Nano: in the builds above the vertical crop, "Fixed VBlank" and "Render
+  24 Bit" options stayed in force beside it.
+- Upstream's `main` at `a6da93c`: 17 fixes to the GPU, DMA, CD, CPU and MDEC. The list, and a game to try for each, is in
+  [de25/NOTES.md](de25/NOTES.md).
 
 Not yet run on the build of 2026-12-15: a game played, savestates and the memory card (run on the builds above), a PAL disc,
 more than one board, long sessions.
