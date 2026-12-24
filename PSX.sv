@@ -440,6 +440,12 @@ parameter CONF_STR = {
 reg dbg_enabled = 0;
 wire  [1:0] buttons;
 wire [127:0] status;
+`ifdef MISTER_DE25
+// Quartus Prime Pro makes an implicit net at a port connection and drops a later declaration's value (16746, 16788)
+wire hack_480p = status[89];
+wire SDRAM2_EN = 0;
+reg  paused = 0;
+`endif
 wire [15:0] status_menumask = {(PadPortNeGcon1 | PadPortNeGcon2), hack_480p, filter_on, saving_memcard, (bk_pending | saving_memcard), bk_pending, status[59], multitap, biosMod, ~TURBO_MEM, (status[55] && ~hack_480p), (PadPortDS1 | PadPortDS2), dbg_enabled, (PadPortGunCon1 | PadPortGunCon2 | PadPortJustif1 | PadPortJustif2), SDRAM2_EN, (snacPort1 | snacPort2)};
 wire        forced_scandoubler;
 reg  [31:0] sd_lba0 = 0;
@@ -948,7 +954,9 @@ always @(posedge clk_1x) begin
 end
 
 ////////////////////////////  PAUSE and RESET  ///////////////////////////
+`ifndef MISTER_DE25
 reg paused = 0;
+`endif
 reg [9:0] unpause = 0;
 reg status1_1;
 wire isPaused;
@@ -1668,7 +1676,9 @@ sdram sdram2
 
 `else
 
+`ifndef MISTER_DE25
 wire SDRAM2_EN = 0;
+`endif
 
 assign spuram_dataRead = '0;
 assign sdram_readack2 = '0;
@@ -1690,9 +1700,9 @@ wire [2:0] video_hResMode;
 
 wire ce_pix;
 wire [7:0] r,g,b;
-`endif
 
 wire hack_480p = status[89];
+`endif
 
 typedef struct {
 	logic [7:0] red;
