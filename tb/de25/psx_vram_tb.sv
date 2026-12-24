@@ -15,8 +15,8 @@ always #10 clkb = ~clkb;
 reg tg = 0, tg2 = 0, idx = 0;
 always @(posedge clk1x) tg <= ~tg;
 always @(posedge clk2x) begin tg2 <= tg; idx <= tg2 == tg; end
-reg reset = 1, ssr = 0, ce = 0, por = 1;
-reg [3:0] ba = 0; reg [31:0] bd = 0; reg bw = 0;
+reg reset = 1, ssr = 0, ce = 0, por = 1, ce_off = 0;
+reg [3:0] ba = 0; reg [31:0] bd = 0, dd = 0; reg bw = 0, dw = 0;
 wire dreq, act, ssi, busy, dv; wire [63:0] dout;
 wire g_rd, g_we; wire [7:0] g_bc, g_be; wire [27:0] g_adr; wire [63:0] g_din; wire paused;
 // rtl/psx_top.vhd's DDR3 arbiter, one client standing for the memory cards and the SPU, and its mux
@@ -81,29 +81,66 @@ end
 integer bz = 0, bzmax = 0;
 always @(posedge clk2x) begin bz <= (busy & (rd | we)) ? bz + 1 : 0; if (bz > bzmax) bzmax <= bz; end
 // words read while the core still holds pixels for them in its own write queue: by a texture fetch, a copy, anything else
-integer cmd = 0, pend [0:131071], e_tex = 0, e_copy = 0, e_else = 0, wlog = 0; reg pidle = 1; reg [1:0] who = 0; string wname;
-initial begin for (int j = 0; j < 131072; j++) pend[j] = 0;
+// HOLD: the DE25's waits. h_copy, h_tex: clk2x cycles a read could have started and did not; h_idle: of h_tex's, with no
+// pixel for that word anywhere behind the pipeline
+integer h_copy = 0, h_tex = 0, h_idle = 0; wire holding;
+`ifdef HOLD
+wire [16:0] t_wd = {g.igpu_pixelpipeline.reqvramypos, g.igpu_pixelpipeline.reqvramxpos[9:2]};
+wire t_h = g.igpu_pixelpipeline.state == 2 && g.reqvramidle && g.texhold;
+wire c_h = g.igpu_vram2vram.state == 5 && g.reqvramidle && !g.igpu_vram2vram.row_go;
+assign holding = t_h | c_h;
+always @(posedge clk2x) if (!reset && ce && !ce_off) begin
+	if (c_h) h_copy = h_copy + 1;
+	if (t_h) begin h_tex = h_tex + 1;
+		if (!(pend[t_wd] > 0 || (g.fifoout_wr && g.fifoout_din[80:64] == t_wd) || (g.pixel64filled && g.pixel64addr == t_wd) || (g.pixelwrite && g.pixeladdr[19:3] == t_wd))) h_idle = h_idle + 1;
+	end
+end
+`else
+assign holding = 0;
+`endif
+// +cedrop=1: the clock enable goes away for a while in one of eight cycles of a wait
+integer cedrop = 0, ce_n = 0, ce_c = 0; reg [31:0] e_seed = 9;
+always @(posedge clk1x) begin
+	e_seed <= e_seed * 1103515245 + 12345;
+	if (ce_n != 0) begin ce_n <= ce_n - 1; if (ce_n == 1) ce_off <= #1 0; end
+	else if (cedrop != 0 && holding && !reset && e_seed[24:22] == 0) begin ce_off <= #1 1; ce_n <= 1 + e_seed[21:15]; ce_c <= ce_c + 1; end
+end
+integer cmd = 0, pend [0:131071], lane [0:524287], k_x = 0, k_y = 0, k_n = 0, e_tex = 0, e_copy = 0, e_else = 0, wlog = 0; reg pidle = 1; reg [1:0] who = 0; string wname;
+// a queued pixel the reader uses: a texture fetch keeps the whole word, a copy only its own
+// columns, and not what a burst past x = 1023 reads of the next line (a second read replaces it)
+function early(input [16:0] a);
+	early = 0;
+	for (int k = 0; k < 4; k++) if ((lane[{a, 2'(k)}] > 0 || (g.pixel64filled && g.pixel64addr == a && g.pixel64wordena[k])) &&
+		(who != 2 || (a[16:8] == k_y && ((int'({a[7:0], 2'(k)}) - k_x) & 1023) < k_n))) early = 1;
+endfunction
+initial begin for (int j = 0; j < 131072; j++) pend[j] = 0; for (int j = 0; j < 524288; j++) lane[j] = 0;
 	if ($value$plusargs("wlog=%s", wname)) wlog = $fopen(wname, "w"); end
-always @(posedge clk2x) if (!reset) begin
+always @(posedge clk2x) if (g.fifoout_reset) begin
+	for (int j = 0; j < 131072; j++) pend[j] = 0; for (int j = 0; j < 524288; j++) lane[j] = 0;
+end
+else if (!reset) begin
 	pidle <= g.proc_idle; if (pidle & ~g.proc_idle) cmd = cmd + 1;
-	if (g.fifoout_wr) pend[g.fifoout_din[80:64]] = pend[g.fifoout_din[80:64]] + 1;
+	if (g.fifoout_wr) begin pend[g.fifoout_din[80:64]] = pend[g.fifoout_din[80:64]] + 1;
+		for (int k = 0; k < 4; k++) if (g.fifoout_din[81 + k]) lane[{g.fifoout_din[80:64], 2'(k)}] = lane[{g.fifoout_din[80:64], 2'(k)}] + 1; end
 	if (we & ~busy & ~a_act & adr[27:20] == 0) begin
-		if (pend[adr[19:3]] > 0) pend[adr[19:3]] = pend[adr[19:3]] - 1;
+		if (pend[adr[19:3]] > 0) begin pend[adr[19:3]] = pend[adr[19:3]] - 1;
+			for (int k = 0; k < 4; k++) if (be[2 * k] && lane[{adr[19:3], 2'(k)}] > 0) lane[{adr[19:3], 2'(k)}] = lane[{adr[19:3], 2'(k)}] - 1; end
 		if (wlog != 0) $fdisplay(wlog, "W %0d %h %h %h", cmd, adr[19:3], be, din);
 	end
 	if (rd & ~busy & ~a_act & adr[27:20] == 0 & who != 3) for (int j = 0; j < bc; j++) begin
-		if (pend[adr[19:3] + j] > 0 || (g.pixel64filled && g.pixel64addr == adr[19:3] + j)) begin
+		if (early(adr[19:3] + j)) begin
 			if (who == 1) e_tex = e_tex + 1; else if (who == 2) e_copy = e_copy + 1; else e_else = e_else + 1;
 			if (wlog != 0) $fdisplay(wlog, "R %0d %h %0d", cmd, adr[19:3] + j, who);
 		end
 	end
+	if (g.reqvramenable) begin k_x <= g.reqvramxpos; k_y <= g.reqvramypos; k_n <= g.reqvramsize; end
 	if (g.pipeline_reqvramenable) who <= 1; else if (g.vram2vram_reqvramenable) who <= 2; else if (g.videoout_reqvramenable) who <= 3;
 	else if (g.reqvramenable) who <= 0;
 end
 wire eline, erect, epoly, egpu, efifo;
 gpu g
 (
-	.clk1x(clk1x), .clk2x(clk2x), .clk2xIndex(idx), .clkvid(clkvid), .ce(ce), .reset(reset), .allowunpause(),
+	.clk1x(clk1x), .clk2x(clk2x), .clk2xIndex(idx), .clkvid(clkvid), .ce(ce & ~ce_off), .reset(reset), .allowunpause(),
 	.savestate_busy(1'b0), .system_paused(1'b0), .ditherOff(1'b0), .interlaced480pHack(h480[0]), .REPRODUCIBLEGPUTIMING(1'b0),
 	.videoout_on(1'b1), .isPal(1'b0), .pal60(1'b0), .fpscountOn(1'b0), .noTexture(1'b0), .textureFilter(2'b00),
 	.textureFilterStrength(2'b00), .textureFilter2DOff(1'b0), .dither24(1'b0), .render24(r24[0]), .drawSlow(1'b0),
@@ -113,8 +150,8 @@ gpu g
 	.cdSlow(1'b0), .errorOn(1'b0), .errorEna(1'b0), .errorCode(4'd0), .LBAOn(1'b0), .LBAdisplay(20'd0),
 	.errorLINE(eline), .errorRECT(erect), .errorPOLY(epoly), .errorGPU(egpu), .errorMASK(), .errorFIFO(efifo),
 	.bus_addr(ba), .bus_dataWrite(bd), .bus_read(1'b0), .bus_write(bw), .bus_dataRead(), .bus_stall(),
-	.dmaOn(1'b0), .gpu_dmaRequest(dreq), .gpu_dmaDrawActive(act), .DMA_GPU_waiting(1'b0), .DMA_GPU_writeEna(1'b0),
-	.DMA_GPU_readEna(1'b0), .DMA_GPU_write(32'd0), .DMA_GPU_read(), .irq_VBLANK(), .irq_GPU(), .vram_pause(vpause), .vram_paused(paused),
+	.dmaOn(dw), .gpu_dmaRequest(dreq), .gpu_dmaDrawActive(act), .DMA_GPU_waiting(1'b0), .DMA_GPU_writeEna(dw),
+	.DMA_GPU_readEna(1'b0), .DMA_GPU_write(dd), .DMA_GPU_read(), .irq_VBLANK(), .irq_GPU(), .vram_pause(vpause), .vram_paused(paused),
 	.vram_BUSY(busy), .vram_DOUT(dout), .vram_DOUT_READY(dv), .vram_BURSTCNT(g_bc), .vram_ADDR(g_adr), .vram_DIN(g_din),
 	.vram_BE(g_be), .vram_WE(g_we), .vram_RD(g_rd), .hblank_tmr(), .vblank_tmr(), .dotclock(), .video_hsync(), .video_vsync(),
 	.video_hblank(), .video_vblank(), .video_DisplayWidth(), .video_DisplayHeight(), .video_DisplayOffsetX(),
@@ -173,9 +210,14 @@ else begin : dut
 	end
 end endgenerate
 
+integer dma = 0; reg [31:0] d_seed = 3;
 function integer rn(input integer lo, input integer hi); rn = lo + $unsigned($random(seed)) % (hi - lo + 1); endfunction
 task w(input [3:0] a, input [31:0] v);
-	begin ba = a; bd = v; bw = 1; @(posedge clk1x); #1 bw = 0; end
+	begin   // +dma=1: half of the command words by the GPU's DMA port
+		d_seed = d_seed * 1103515245 + 12345;
+		if (dma != 0 && a == 0 && d_seed[20]) begin dd = v; dw = 1; end else begin ba = a; bd = v; bw = 1; end
+		@(posedge clk1x); #1 bw = 0; dw = 0;
+	end
 endtask
 task room; begin @(posedge clk1x); #1; while (!dreq) begin @(posedge clk1x); #1; end end endtask
 function [31:0] xy(input integer px, input integer py); xy = {5'd0, py[10:0], 5'd0, px[10:0]}; endfunction
@@ -195,7 +237,56 @@ task poly;
 		end
 	end
 endtask
-integer fd, rr, nr, seed0, clean;
+integer sx, sy, swi, shi, dx, dy, kk;
+task texpage(input integer px, input integer py, input integer col); w(0, 32'hE1000400 | col << 7 | (py / 256) << 4 | px / 64); endtask
+task trect(input integer x0, input integer y0, input integer u0, input integer v0, input integer ww, input integer hh);
+	begin w(0, 32'h65808080); w(0, xy(x0, y0)); w(0, {1'b0, 9'd480, 6'd32, 8'(v0), 8'(u0)}); w(0, {16'(hh), 16'(ww)}); end
+endtask
+task copy(input integer x0, input integer y0, input integer x1, input integer y1, input integer ww, input integer hh);
+	begin w(0, 32'h80000000); w(0, xy(x0, y0)); w(0, xy(x1, y1)); w(0, {16'(hh), 16'(ww)}); end
+endtask
+// feed: commands that read what was just drawn, copied, filled or sent
+task feed;
+	begin
+		sx = 64 * rn(0, 9); sy = 256 * rn(0, 1) + rn(0, 180); if (sy > 440) sy = 440; swi = rn(1, 60); shi = rn(1, 30); kk = rn(0, 9);
+		if (rn(0, 1)) begin w(0, 32'h01000000); room; end
+		case (kk)
+			0, 1, 2: begin texpage(sx, sy, 2); w(0, {8'h60, 24'($random(seed))}); w(0, xy(sx, sy)); w(0, {16'(shi), 16'(swi)}); room;
+				trect(rn(0, 700), rn(0, 400), 0, sy & 255, swi, shi); end
+			3: begin texpage(sx, sy, 2); w(0, {8'h02, 24'($random(seed))}); w(0, xy(sx, sy)); w(0, {16'(shi), 16'd48}); room; trect(rn(0, 700), rn(0, 400), rn(0, 16), sy & 255, 32, shi); end
+			4: begin texpage(sx, sy, rn(0, 2)); w(0, 32'hA0000000); w(0, xy(sx, sy)); w(0, {16'd16, 16'd16}); for (i = 0; i < 128; i = i + 1) begin if (i % 16 == 0) room; w(0, $random(seed)); end room;
+				trect(rn(0, 700), rn(0, 400), 0, sy & 255, 16, 16); end
+			5: begin texpage(sx, sy, 2); trect(sx + rn(0, 20), sy + rn(0, 4), 0, sy & 255, swi, shi); end   // over its own texture
+			6: begin copy(rn(0, 1000), rn(0, 400), sx, sy, swi, shi); room; texpage(sx, sy, 2); trect(rn(0, 700), rn(0, 400), 0, sy & 255, swi, shi); end
+			default: begin x = rn(0, 1023); y = rn(0, 511); copy(x, y, x + rn(-20, 20), y + (rn(0, 1) ? 1 : rn(-2, 3)), rn(1, 200), rn(1, 30)); end
+		endcase
+	end
+endtask
+// batch: forty commands of one kind, for the time they take
+task batch1(input integer k);
+	begin
+		x = (wt % 8) * 64; y = (wt / 8 % 6) * 40;
+		case (k)
+			1: begin w(0, 32'h20406080); w(0, xy(x, y)); w(0, xy(x + 60, y)); w(0, xy(x, y + 38)); end
+			2: begin w(0, 32'h2C808080); w(0, xy(x, y)); w(0, {16'h7820, 16'd0}); w(0, xy(x + 60, y)); w(0, {16'h010A, 8'd0, 8'd60}); w(0, xy(x, y + 38)); w(0, {16'd0, 8'd38, 8'd0}); w(0, xy(x + 60, y + 38)); w(0, {16'd0, 8'd38, 8'd60}); end
+			3: begin texpage(640, 0, 2); trect(x, y, 0, wt, 60, 38); end
+			4: begin w(0, 32'h2E808080); w(0, xy(x, y)); w(0, {16'h7820, 16'd0}); w(0, xy(x + 60, y)); w(0, {16'h010A, 8'd0, 8'd60}); w(0, xy(x, y + 38)); w(0, {16'd0, 8'd38, 8'd0}); w(0, xy(x + 60, y + 38)); w(0, {16'd0, 8'd38, 8'd60}); end
+			5: begin w(0, {8'h40, 24'h123456}); w(0, xy(x, y)); w(0, xy(x + 60, y + 38)); end
+			6: begin w(0, {8'h02, 24'h123456}); w(0, xy(x, y)); w(0, {16'd38, 16'd64}); end
+			7: copy(640 + wt, 0, x, y, 60, 38);
+			8: copy(x, y + 1, x, y, 60, 38);
+			9: copy(x, y, x + 8, y, 60, 38);
+			10: copy(x, y, x, y + 2, 60, 38);
+			11: copy(x, y, x, y + 1, 60, 38);
+			12: copy(x, y, x + 3, y + 1, 200, 38);
+			13: begin texpage(x, 0, 2); w(0, {8'h60, 24'($random(seed))}); w(0, xy(x, y)); w(0, {16'd38, 16'd60}); room; w(0, 32'h01000000); trect(640, 256, 0, y, 60, 38); end
+			14: begin texpage(x, 0, 2); w(0, 32'h01000000); trect(x + 2, y + 1, 0, y, 58, 38); end
+			15: begin texpage(704, 256, 2); w(0, 32'hA0000000); w(0, xy(704, 256)); w(0, {16'd16, 16'd16}); for (i = 0; i < 128; i = i + 1) begin if (i % 16 == 0) room; w(0, $random(seed)); end room; trect(x, y, 0, 0, 16, 16); end
+			16: begin texpage(640, 0, 0); trect(x, y, 0, wt, 60, 38); end
+		endcase
+	end
+endtask
+integer fd, rr, nr, seed0, clean, isfeed, rsth, bat, n_rh;
 task init;
 	begin
 	w(4, 32'h00000000); repeat (10) @(posedge clk1x); #1;
@@ -209,7 +300,12 @@ initial begin
 	seed0 = seed;
 	if (!$value$plusargs("rst=%d", nr)) nr = 0;
 	if (!$value$plusargs("clean=%d", clean)) clean = 0;
-	if (!$value$plusargs("n=%d", ncmd)) ncmd = 150;
+	if (!$value$plusargs("feed=%d", isfeed)) isfeed = 0;
+	if (!$value$plusargs("rsth=%d", rsth)) rsth = 0;       // the resets of +rst during a wait
+	if (!$value$plusargs("batch=%d", bat)) bat = 0;
+	if (!$value$plusargs("cedrop=%d", cedrop)) cedrop = 0;
+	if (!$value$plusargs("dma=%d", dma)) dma = 0;
+	if (!$value$plusargs("n=%d", ncmd)) ncmd = 150; n_rh = 0;
 	if (!$value$plusargs("r24=%d", r24)) r24 = 0;
 	if (!$value$plusargs("h480=%d", h480)) h480 = 0;
 	if (!$value$plusargs("scal=%d", scal)) scal = 0;
@@ -220,11 +316,11 @@ initial begin
 	for (rr = 0; rr < nr; rr = rr + 1) begin   // core resets at random points of the drawing, then the savestate unit's settling
 		init;
 		fork : work
-			begin forever begin room; if (rn(0, 5) == 0) begin w(0, 32'h80000000); w(0, xy(rn(0, 1000), rn(0, 400))); w(0, xy(rn(0, 500), rn(0, 400))); w(0, {16'd60, 16'd300}); end else poly; end end
-			begin repeat (rn(400, 9000)) @(posedge clk2x); end
+			begin forever begin room; if (rsth != 0) feed; else if (rn(0, 5) == 0) begin w(0, 32'h80000000); w(0, xy(rn(0, 1000), rn(0, 400))); w(0, xy(rn(0, 500), rn(0, 400))); w(0, {16'd60, 16'd300}); end else poly; end end
+			begin repeat (rn(400, 9000)) @(posedge clk2x); if (rsth != 0) begin : aim for (n = 0; n < 60000 && !holding; n = n + 1) @(posedge clk2x); repeat (rn(0, 3)) @(posedge clk2x); end end
 		join_any
 		disable work;
-		bw = 0; #1 reset = 1; nrst = nrst + 1; repeat (rn(3, 40)) @(posedge clk1x); #1 repeat (2048) @(posedge clk1x); #1 reset = 0; repeat (5) @(posedge clk1x); #1;
+		bw = 0; dw = 0; #1 reset = 1; if (holding) n_rh = n_rh + 1; if (rsth != 0 && rn(0, 1)) ssr = 1; nrst = nrst + 1; repeat (rn(3, 40)) @(posedge clk1x); #1 ssr = 0; repeat (2048) @(posedge clk1x); #1 reset = 0; repeat (5) @(posedge clk1x); #1;
 	end
 	seed = seed0;
 	init;
@@ -238,8 +334,10 @@ initial begin
 	if (clean != 0) begin room; w(0, {8'hE4, 5'd0, 9'd470, 10'd630}); end
 	for (wt = 0; wt < ncmd; wt = wt + 1) begin
 		room;
-		if (wt == 5) t0 = $realtime;
+		if (wt == 0 && bat != 0) begin n = 0; while (n < 200) begin @(posedge clk1x); #1 n = (act | ~dreq | g_we) ? 0 : n + 1; end t0 = $realtime; room; end
+		if (wt == 5 && bat == 0) t0 = $realtime;
 		if (clean != 0) begin n = 0; while (n < 60) begin @(posedge clk1x); #1 n = (act | ~dreq | g_we) ? 0 : n + 1; end end
+		if (isfeed != 0) feed; else if (bat != 0) batch1(bat); else begin
 		kind = fx ? 0 : rn(0, clean != 0 ? 16 : 19);
 		if (kind < 11) poly;
 		else if (kind < 15) begin   // rectangles
@@ -258,6 +356,7 @@ initial begin
 			w(0, 32'h80000000); x = rn(0, 1000); y = rn(0, 400); w(0, xy(x, y));
 			w(0, xy(rn(0, 1) ? x + rn(0, 20) : rn(0, 1000), rn(0, 1) ? y + rn(0, 3) : rn(0, 400))); w(0, {16'(rn(1, 60)), 16'(rn(1, 200))});
 		end
+		end
 	end
 	room; n = 0; t1 = $realtime;
 	while (n < 2000) begin
@@ -274,6 +373,7 @@ initial begin
 	$display("order: %0d words right, %0d wrong, %0d owed at the end; writes longer than a beat %0d; reads by length to 1 2 4 8 16 32 64 128: %0d %0d %0d %0d %0d %0d %0d %0d",
 		x_ok, x_bad, xw - xr, wcut, rl[0], rl[1], rl[2], rl[3], rl[4], rl[5], rl[6], rl[7]);
 	$display("early: words read before the core had written its queued pixels for them: texture %0d copy %0d other %0d", e_tex, e_copy, e_else);
+	$display("waits: copy %0d texture %0d cycles, %0d of them with nothing queued for the word; resets in a wait %0d, clock enable dropped in %0d", h_copy, h_tex, h_idle, n_rh, ce_c);
 	$display("DONE"); $finish;
 end
 always @(posedge clk1x) if (ce && (eline | erect | epoly | egpu | efifo)) $display("ERR %0t line %b rect %b poly %b gpu %b fifo %b", $realtime, eline, erect, epoly, egpu, efifo);

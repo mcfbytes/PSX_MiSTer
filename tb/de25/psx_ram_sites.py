@@ -46,7 +46,10 @@ cpu = strip(open(os.path.join(rtl, 'cpu.vhd'), encoding='latin-1').read())
 dc = re.findall(r'entity\s+work\.datacache\s*generic\s+map\s*\((.*?)\)', cpu, re.S | re.I)
 if len(dc) != 1 or portmap(dc[0]) != {'size': '16384', 'sizebasebits': '19', 'bitwidth': '32'}:
 	print(f'BAD cpu.vhd: datacache instances {dc}: RESOLVE assumes one, SIZE 16384, SIZEBASEBITS 19, BITWIDTH 32'); bad += 1
-for f in sorted(glob.glob(os.path.join(rtl, '*.vhd'))):
+files = {os.path.basename(f): f for f in glob.glob(os.path.join(rtl, '*.vhd'))}
+if rtl == 'rtl':   # the DE25's copies in place of rtl's files, and its own
+	files.update({os.path.basename(f): f for f in glob.glob('de25/rtl/*.vhd') if 'psx_ram_a5' not in f})
+for _, f in sorted(files.items()):
 	src = strip(open(f, encoding='latin-1').read())
 	for m in re.finditer(r'entity\s+(?:\w+\.)?(dpram_dif|dpram|RamMLAB)\b\s*(generic\s+map\s*\((.*?)\))?\s*port\s+map\s*\((.*?)\)\s*;',
 	                     src, re.S | re.I):

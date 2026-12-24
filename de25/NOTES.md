@@ -96,40 +96,74 @@ controller. "DE10" is a plain memory with 9 clocks to the first word, an estimat
   so each write closes the other's row, and drawing takes more than twice the DE10's time. The real controller may place
   them otherwise: look at the frame rate with the hack on.
 - Every word read was right in every case. Where the draw order fixes the picture, it is the plain memory's to the bit.
-  Drawn as fast as it goes it can differ from it on every port, and on the DE10 too: see the next section.
+  Drawn as fast as it goes it differed from it on every port, and on the DE10 too: see the next section.
 
-### Pictures that depend on the memory's speed: upstream's, kept
+### Reads that wait: pictures that no longer depend on the memory's speed
 
-`tb/de25/psx_vram.sh order` draws the same lists with upstream's `rtl/` (a6da93c) and this one's. The DE10's memory is a
-model: 10 `clk_2x` cycles (148 ns) to the first word and 16.5 ns a write, from the DE10-Nano row of
-`docs/DE25-DDR-LATENCY.md` (172 ns for four words at 125 MHz). "Busy" adds 0 to 20 cycles to each read, which is a guess.
-64-bit words of 131,072 that differ, 16 seeds of 80 commands:
+`tb/de25/psx_vram.sh order` draws the same lists with upstream's `rtl/` (a6da93c), with this one's (what the DE10
+gets) and with the DE25's files. The DE10's memory is a model: 10 `clk_2x` cycles (148 ns) to the first word and 16.5
+ns a write, from the DE10-Nano row of `docs/DE25-DDR-LATENCY.md`. "Busy" adds 0 to 20 cycles to each read, which is a
+guess. "Held" is a test copy in which each row of a copy and each texture fetch waits for an empty write queue. 16
+seeds of 80 commands, 64-bit words of 131,072 that differ from "held", and words read too early:
 
-| Run | Words from ideal memory | Seeds that differ | Words from "held" (below) | Early words, copy / texture |
-|---|---|---|---|---|
-| Upstream's text, ideal memory (1 cycle) | 0 | 0 | 383 | 931 / 4 |
-| Upstream's text, DE10 model | 217 | 6 | 372 | 983 / 7 |
-| Upstream's text, DE10 model, busy | 183 | 7 | 347 | 1198 / 7 |
-| This text, ideal memory | 0 | 0 | 383 | 931 / 4 |
-| This text, `ddr_axi4` | 355 | 6 | 525 | 1474 / 8 |
-| This text, `ddr_ll` | 289 | 6 | 445 | 1379 / 6 |
-| This text, `ddr_ll`, `_AP` | 343 | 6 | 496 | 1515 / 5 |
+| Text and memory | Words from "held" | Early words, copy / texture |
+|---|---|---|
+| Upstream's: ideal (1 cycle) / DE10 model / busy | 383 / 372 / 347 | 900 / 4, 971 / 7, 1133 / 7 |
+| Without the waits: `ddr_axi4` / `ddr_ll` / `ddr_ll` with `_AP` | 525 / 445 / 496 | 1313 / 8, 1227 / 6, 1351 / 5 |
+| **DE25: all five memories** | **0** | **0 / 0** |
 
-- **Cause.** GP0(80h), a copy inside video RAM, waits for an empty write queue before its first row only
-  (`gpu_vram2vram.vhd`, `REQUESTFIRST`). The read of each later row can overtake the last pixels of the row before.
-  That matters when the target is one row below the source and overlaps it: the row read is the one just written.
-- **Proof.** The bench counts the words read while the core still holds pixels for them. Nearly all belong to copies.
-  In a test copy of the core in which each row of a copy and each texture fetch waits for the queue ("held"), the
-  pictures on ideal memory, the DE10 model and `ddr_ll` are the same to the bit. So neither port reorders anything.
-- **Textures.** A texture fetch does not wait either: upstream says so in `gpu_pixelpipeline.vhd` and leaves it for
-  speed. It was early a few times. In one seed, with no early copy, that changed 6 to 11 words, on the DE10 model too.
-- **Amount.** Slower memory leaves more pixels in the queue. Against "held", `ddr_ll` has about a fifth more wrong words
-  than the DE10 model and `ddr_axi4` two fifths more. In seed 1 `ddr_ll` had 32, the DE10 model 0 and the busy one 6.
-- **Kept as upstream has it.** Waiting would change what the DE10 draws, and it costs drawing time: 10.2 ms for 6.5 on
-  ideal memory with both waits.
-- **In a game.** GP0(80h) onto itself one row down: a few wrong pixels at the end of a row, repeated in the rows below.
-  GP0(20h-7Fh) with a texture that was drawn just before, with no copy, fill or GP0(A0h) between: a few old texels. Other
-  copies cannot show it. No game that shows either is known here, and none was looked for.
+`feed`, six seeds of commands that read what was just drawn, copied, filled or sent, gives 0 as well.
+
+- **The cause.** GP0(80h), a copy inside video RAM, waits for an empty write queue before its first row only. The read
+  of a later row can overtake the last pixels of the row before. A texture fetch does not wait at all. Slower memory
+  leaves more pixels in the queue, so this board had more wrong words than a DE10.
+- **The copy** (`de25/rtl/gpu_vram2vram.vhd`). Only a target one line below the source, with columns that meet, reads
+  the row just written. Then, and only then, each row waits for an empty queue.
+- **Textures** (`de25/rtl/gpu_pixelpipeline.vhd`, `psx_vram_pending.vhd`). A fetch waits while the queue may hold its
+  word. Two small RAMs keep the number of the last word queued for each column of a band and for each line. The answer
+  is never a false no. It is looked up while the cache decides on a miss, so a fetch without overlap loses no clock.
+- **The DE10** keeps `rtl/` as it was. `tb/de25/psx_vhd_same.py` proves that the DE25's copies are `rtl/`'s files
+  outside their marked blocks. After an upstream merge that changes one of the three, the copy must follow; the check
+  says so.
+
+**Why "held" is right.** For copies there is a measurement. The picture that comes with the public test
+`gpu/vram-to-vram-overlap` (ps1-tests) fits "read a row, write it, read the next" in all 147 of its cases, with no
+wrong pixel; reading the source first misses up to 240 pixels where the target is one line down. DuckStation's source
+says that it was checked on a console. Upstream's c68456b, which waits before the first row, has the same aim. For
+textures there is none. Real hardware has a 2 KB texture cache and may return old texels from it. The core's own cache
+does that too, and it still does: only a fetch that misses the cache waits. So the wait makes the order of memory
+right and says nothing about the cached case. Nothing found speaks against it. Upstream's comment calls the behaviour
+of real hardware unclear and leaves the wait out for speed. To drop it, tie `texHold` to '0' in `de25/rtl/gpu.vhd`.
+
+**Drawing time** (`psx_vram.sh time`, microseconds for a batch, `ddr_ll`; the DE10 model has upstream's text):
+
+| Command | DE10 model | Before | With the waits |
+|---|---|---|---|
+| Polygon: flat / textured / blended | 767 / 7287 / 8480 | 767 / 11692 / 13627 | the same |
+| Rectangle, 15-bit / 4-bit texture | 7030 / 1440 | 11292 / 1500 | the same |
+| Line / fill | 76 / 528 | 77 / 523 | the same |
+| Copy from elsewhere / up / sideways / two down | 2305 / 2276 / 2276 / 2276 | 2772 / 2696 / 2844 / 2838 | the same |
+| Copy one line down, onto itself | 2276 | 2898 | 2957 (+2.0 %) |
+| Copy one line down and right, wide | 6283 | 6951 | 6960 (+0.1 %) |
+| Texture just drawn / over itself / just sent | 8698 / 7350 / 996 | 13282 / 11736 / 1512 | the same |
+
+With `ddr_axi4` the two copies take 5.4 % and 1.6 % longer, the rest the same or less. The lists of `order` take 0.01
+% longer on `ddr_ll`, those of `feed`, which are all overlap, 1.7 %. The overlapping copies are slower than on the
+DE10 model, by 30 % and 11 %; they were before the waits too (27 % and 11 %), as all reads are on this board.
+
+**No deadlock.** A wait stops new pixels, not the queue: the arbiter goes on writing while a read is held, and an
+empty queue ends every wait. `soak` ran two seeds on three memories with 25 to 31 resets in a wait (half with a
+savestate's reset), with the clock enable dropped in 70 to 376 waits, and with the commands sent by DMA. All ended
+with the right picture. A savestate or pause cannot begin in a wait, as `SS_Idle` needs an idle pipeline and an empty
+queue. A whole save and load was not run. `faults` plants nine faults, and each is caught.
+
+**A third reader still races: blended or masked quads.** They read the picture behind them, and `gpu_poly.vhd` waits
+before a quad's first triangle only; the second can read along the shared edge too early. In normal rendering that was
+one word in each of two runs of all those above, and no picture changed. With the option for 24-bit rendering each
+pixel is written twice and the queue stays full. Over eight seeds of 40 commands, both pictures counted, 117 words
+were wrong on `ddr_ll`, 240 on `ddr_axi4` and 2 on the DE10 model. This is upstream's text and is not changed here.
+
+**On the board:** the test above from ps1-tests, against its picture.
 
 **Switched on:** `MISTER_DE25_DDRAM2_LL` and `MISTER_DE25_DDRAM2_AP`, in a commit of their own, so that they can go if the
 fit has no room. On the board, look for wrong textures, flicker and sound faults that a build without them does not have,
@@ -148,6 +182,8 @@ The build of 2026-12-15 needed 46,136 of 46,800 ALMs and 4,679 of 4,680 LABs. No
 - **`ddr_ll` with `_AP`: about 850 to 950 more.** `ddr_ll` took 1,393 in the N64 core's fit, the `ddr_axi4` port it
   replaces 601 in this core's, and the join with the scaler's port is guessed at 50 to 150. The sum is about 47,000,
   over the device in the normal mode.
+- **The reads that wait: about 175 more, and 2 M20K.** Yosys counts 9,551 for the GPU before and 9,726 after. The sum
+  is then about 47,200.
 - **The fallback: `OPTIMIZATION_MODE "AGGRESSIVE AREA"`**, a comment in `PSX_DE25.qsf`. A bench build of this core
   estimated at 46,809 fitted with it at 45,546, about 1,260 less, and met timing with the `clk_2x` setup slack down from
   4.5 to 0.9 ns. It removes no function, which the levers below it in that file do.

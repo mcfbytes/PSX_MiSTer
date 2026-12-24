@@ -24,12 +24,13 @@ set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/mul
 set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/cheats.vhd ] -library work
 set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/gpu_fillVram.vhd ] -library work
 set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/gpu_cpu2vram.vhd ] -library work
-set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/gpu_vram2vram.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) rtl/gpu_vram2vram.vhd ] -library work
 set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/gpu_vram2cpu.vhd ] -library work
 set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/gpu_line.vhd ] -library work
 set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/gpu_rect.vhd ] -library work
 set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/gpu_poly.vhd ] -library work
-set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/gpu_pixelpipeline.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) rtl/psx_vram_pending.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) rtl/gpu_pixelpipeline.vhd ] -library work
 set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/gpu_overlay.vhd ] -library work
 set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/gpu_dither.vhd ] -library work
 set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/gpu_videoout_async.vhd ] -library work
@@ -37,7 +38,7 @@ set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/gpu
 set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/gpu_crosshair.vhd ] -library work
 set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/justifier_sensor.vhd ] -library work
 set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/gpu_videoout.vhd ] -library work
-set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/gpu.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) rtl/gpu.vhd ] -library work
 set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/irq.vhd ] -library work
 set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/pJoypad.vhd ] -library work
 set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/joypad_pad.vhd ] -library work
