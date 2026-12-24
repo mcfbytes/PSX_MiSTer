@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The core's GPU (GHDL's netlist of rtl/gpu.vhd) draws one random command list into DDRAM2 through de25_ddram_split and
-// de25_lp4b on a timed memory, the scaler reading beside it, or (IDEAL) into a plain memory with the DE10's latency.
+// de25_lp4b on a timed memory, the scaler reading beside it, or (IDEAL) into a plain memory of a set latency.
 `timescale 1ns/1ps
 module psx_vram_tb;
 parameter IDEAL = 0;
@@ -80,6 +80,26 @@ end
 // a port that stays busy: the longest BUSY with a command waiting, clk2x cycles
 integer bz = 0, bzmax = 0;
 always @(posedge clk2x) begin bz <= (busy & (rd | we)) ? bz + 1 : 0; if (bz > bzmax) bzmax <= bz; end
+// words read while the core still holds pixels for them in its own write queue: by a texture fetch, a copy, anything else
+integer cmd = 0, pend [0:131071], e_tex = 0, e_copy = 0, e_else = 0, wlog = 0; reg pidle = 1; reg [1:0] who = 0; string wname;
+initial begin for (int j = 0; j < 131072; j++) pend[j] = 0;
+	if ($value$plusargs("wlog=%s", wname)) wlog = $fopen(wname, "w"); end
+always @(posedge clk2x) if (!reset) begin
+	pidle <= g.proc_idle; if (pidle & ~g.proc_idle) cmd = cmd + 1;
+	if (g.fifoout_wr) pend[g.fifoout_din[80:64]] = pend[g.fifoout_din[80:64]] + 1;
+	if (we & ~busy & ~a_act & adr[27:20] == 0) begin
+		if (pend[adr[19:3]] > 0) pend[adr[19:3]] = pend[adr[19:3]] - 1;
+		if (wlog != 0) $fdisplay(wlog, "W %0d %h %h %h", cmd, adr[19:3], be, din);
+	end
+	if (rd & ~busy & ~a_act & adr[27:20] == 0 & who != 3) for (int j = 0; j < bc; j++) begin
+		if (pend[adr[19:3] + j] > 0 || (g.pixel64filled && g.pixel64addr == adr[19:3] + j)) begin
+			if (who == 1) e_tex = e_tex + 1; else if (who == 2) e_copy = e_copy + 1; else e_else = e_else + 1;
+			if (wlog != 0) $fdisplay(wlog, "R %0d %h %0d", cmd, adr[19:3] + j, who);
+		end
+	end
+	if (g.pipeline_reqvramenable) who <= 1; else if (g.vram2vram_reqvramenable) who <= 2; else if (g.videoout_reqvramenable) who <= 3;
+	else if (g.reqvramenable) who <= 0;
+end
 wire eline, erect, epoly, egpu, efifo;
 gpu g
 (
@@ -105,16 +125,22 @@ gpu g
 );
 wire up;
 generate if (IDEAL) begin : ref_
-	// 9 clocks to the first word, one word a clock, writes taken at once
-	reg [63:0] mem [0:1048575];
-	reg [19:0] ra = 0; reg [7:0] rn = 0; reg [3:0] lat = 0; reg v = 0; reg [63:0] q = 0;
-	assign busy = rn != 0; assign dv = v; assign dout = q; assign up = 1;
+	// lat clocks to the first word, one word a clock; a write takes wps ps, eight may wait; +jit adds up to jit clocks a read
+	reg [63:0] mem [0:1048575]; integer lat, wps, jit, owe = 0, left = 0, jseed = 5;
+	initial begin
+		if (!$value$plusargs("lat=%d", lat)) lat = 9;
+		if (!$value$plusargs("wps=%d", wps)) wps = 0;
+		if (!$value$plusargs("jit=%d", jit)) jit = 0;
+	end
+	reg [19:0] ra = 0; reg [7:0] rn = 0; reg v = 0; reg [63:0] q = 0;
+	assign busy = rn != 0 || owe > 8 * wps; assign dv = v; assign dout = q; assign up = 1;
 	always @(posedge clk2x) begin
 		v <= 0;
-		if (we & ~busy) for (int j = 0; j < 8; j++) if (be[j]) mem[adr[22:3]][j*8 +: 8] <= din[j*8 +: 8];
-		if (rd & ~busy) begin ra <= adr[22:3]; rn <= bc; lat <= 9; end
+		owe = owe > 14763 ? owe - 14763 : 0;
+		if (we & ~busy) begin owe = owe + wps; for (int j = 0; j < 8; j++) if (be[j]) mem[adr[22:3]][j*8 +: 8] <= din[j*8 +: 8]; end
+		if (rd & ~busy) begin ra <= adr[22:3]; rn <= bc; left <= lat + (jit == 0 ? 0 : $unsigned($random(jseed)) % (jit + 1)); end
 		else if (rn != 0) begin
-			if (lat != 0) lat <= lat - 1;
+			if (left != 0) left <= left - 1;
 			else begin v <= 1; q <= mem[ra]; ra <= ra + 1; rn <= rn - 1; end
 		end
 	end
@@ -247,6 +273,7 @@ initial begin
 	$display("client words good %0d bad %0d  resets %0d  longest wait for BUSY %0d clk2x", c_ok, c_bad, nrst, bzmax);
 	$display("order: %0d words right, %0d wrong, %0d owed at the end; writes longer than a beat %0d; reads by length to 1 2 4 8 16 32 64 128: %0d %0d %0d %0d %0d %0d %0d %0d",
 		x_ok, x_bad, xw - xr, wcut, rl[0], rl[1], rl[2], rl[3], rl[4], rl[5], rl[6], rl[7]);
+	$display("early: words read before the core had written its queued pixels for them: texture %0d copy %0d other %0d", e_tex, e_copy, e_else);
 	$display("DONE"); $finish;
 end
 always @(posedge clk1x) if (ce && (eline | erect | epoly | egpu | efifo)) $display("ERR %0t line %b rect %b poly %b gpu %b fifo %b", $realtime, eline, erect, epoly, egpu, efifo);

@@ -96,10 +96,40 @@ controller. "DE10" is a plain memory with 9 clocks to the first word, an estimat
   so each write closes the other's row, and drawing takes more than twice the DE10's time. The real controller may place
   them otherwise: look at the frame rate with the hack on.
 - Every word read was right in every case. Where the draw order fixes the picture, it is the plain memory's to the bit.
-  Drawn as fast as it goes it can differ from it in up to a few hundred words of the 1 MiB: with `ddr_ll` in every run,
-  with `ddr_axi4` in one of two. As each word read matches the writes accepted before it, the order comes from the core:
-  from reading, a primitive that takes its texture from pixels still in the GPU's own queue. That
-  was not traced to a single pixel.
+  Drawn as fast as it goes it can differ from it on every port, and on the DE10 too: see the next section.
+
+### Pictures that depend on the memory's speed: upstream's, kept
+
+`tb/de25/psx_vram.sh order` draws the same lists with upstream's `rtl/` (a6da93c) and this one's. The DE10's memory is a
+model: 10 `clk_2x` cycles (148 ns) to the first word and 16.5 ns a write, from the DE10-Nano row of
+`docs/DE25-DDR-LATENCY.md` (172 ns for four words at 125 MHz). "Busy" adds 0 to 20 cycles to each read, which is a guess.
+64-bit words of 131,072 that differ, 16 seeds of 80 commands:
+
+| Run | Words from ideal memory | Seeds that differ | Words from "held" (below) | Early words, copy / texture |
+|---|---|---|---|---|
+| Upstream's text, ideal memory (1 cycle) | 0 | 0 | 383 | 931 / 4 |
+| Upstream's text, DE10 model | 217 | 6 | 372 | 983 / 7 |
+| Upstream's text, DE10 model, busy | 183 | 7 | 347 | 1198 / 7 |
+| This text, ideal memory | 0 | 0 | 383 | 931 / 4 |
+| This text, `ddr_axi4` | 355 | 6 | 525 | 1474 / 8 |
+| This text, `ddr_ll` | 289 | 6 | 445 | 1379 / 6 |
+| This text, `ddr_ll`, `_AP` | 343 | 6 | 496 | 1515 / 5 |
+
+- **Cause.** GP0(80h), a copy inside video RAM, waits for an empty write queue before its first row only
+  (`gpu_vram2vram.vhd`, `REQUESTFIRST`). The read of each later row can overtake the last pixels of the row before.
+  That matters when the target is one row below the source and overlaps it: the row read is the one just written.
+- **Proof.** The bench counts the words read while the core still holds pixels for them. Nearly all belong to copies.
+  In a test copy of the core in which each row of a copy and each texture fetch waits for the queue ("held"), the
+  pictures on ideal memory, the DE10 model and `ddr_ll` are the same to the bit. So neither port reorders anything.
+- **Textures.** A texture fetch does not wait either: upstream says so in `gpu_pixelpipeline.vhd` and leaves it for
+  speed. It was early a few times. In one seed, with no early copy, that changed 6 to 11 words, on the DE10 model too.
+- **Amount.** Slower memory leaves more pixels in the queue. Against "held", `ddr_ll` has about a fifth more wrong words
+  than the DE10 model and `ddr_axi4` two fifths more. In seed 1 `ddr_ll` had 32, the DE10 model 0 and the busy one 6.
+- **Kept as upstream has it.** Waiting would change what the DE10 draws, and it costs drawing time: 10.2 ms for 6.5 on
+  ideal memory with both waits.
+- **In a game.** GP0(80h) onto itself one row down: a few wrong pixels at the end of a row, repeated in the rows below.
+  GP0(20h-7Fh) with a texture that was drawn just before, with no copy, fill or GP0(A0h) between: a few old texels. Other
+  copies cannot show it. No game that shows either is known here, and none was looked for.
 
 **Switched on:** `MISTER_DE25_DDRAM2_LL` and `MISTER_DE25_DDRAM2_AP`, in a commit of their own, so that they can go if the
 fit has no room. On the board, look for wrong textures, flicker and sound faults that a build without them does not have,
