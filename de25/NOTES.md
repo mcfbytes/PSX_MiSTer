@@ -76,16 +76,19 @@ and a copy of the arbiter with a stand-in for the memory cards and SPU):
   BUSY falls. The arbiter does drop a command that still waits, which the port has not taken and does not remember.
   Words of a read under way still come. The savestate unit, which every core reset starts, waits at least 2,048
   `clk_2x` cycles (30 us) before it uses the memory, and the longest read takes about 3 us.
+- **Open:** the framework's own `ddr_ll` bench, with AWREADY held low for a long time, read wrong data, and whether the
+  bench or the port is wrong is not known yet. Every user above reads back what was written through this port, so all of
+  them depend on the answer. This core's bench does not hold AWREADY low for long, so it says nothing about that case.
 
 **Drawing time.** The bench draws random command lists with the real GPU, on the framework's timing model of the LPDDR4
 controller. "DE10" is a plain memory with 9 clocks to the first word, an estimate and not the DE10's memory.
 
 | Case | DE10 | `ddr_axi4` | `ddr_ll` | `ddr_ll`, `_AP` |
 |---|---|---|---|---|
-| One primitive at a time | 6.87 ms | 11.12 | 10.18 | 10.21 |
-| As fast as it goes | 8.92 | 15.77 | 14.13 | 14.12 |
-| 480i to 480p hack | 2.37 | 5.80 | 5.12 | 5.12 |
-| Render 24 Bit | 3.56 | 8.90 | 7.77 | 7.77 |
+| One primitive at a time | 6.87 ms | 11.13 | 10.19 | 10.21 |
+| As fast as it goes | 8.94 | 15.77 | 14.14 | 14.13 |
+| 480i to 480p hack | 2.37 | 5.82 | 5.11 | 5.13 |
+| Render 24 Bit | 3.56 | 8.91 | 7.79 | 7.77 |
 
 - `ddr_ll` saves 8 to 13 % of the drawing time and stays slower than the DE10, so it takes nothing from accuracy.
   `_AP` changes less than 0.4 % either way.
@@ -93,9 +96,10 @@ controller. "DE10" is a plain memory with 9 clocks to the first word, an estimat
   so each write closes the other's row, and drawing takes more than twice the DE10's time. The real controller may place
   them otherwise: look at the frame rate with the hack on.
 - Every word read was right in every case. Where the draw order fixes the picture, it is the plain memory's to the bit.
-  Drawn as fast as it goes it differs in a few hundred words of the 1 MiB on every port, today's too. As each word read
-  matches the writes accepted before it, the order comes from the core: from reading, a primitive that takes its texture
-  from pixels still in the GPU's own queue. That was not traced to a single pixel.
+  Drawn as fast as it goes it can differ from it in up to a few hundred words of the 1 MiB: with `ddr_ll` in every run,
+  with `ddr_axi4` in one of two. As each word read matches the writes accepted before it, the order comes from the core:
+  from reading, a primitive that takes its texture from pixels still in the GPU's own queue. That
+  was not traced to a single pixel.
 
 **Switched on:** `MISTER_DE25_DDRAM2_LL` and `MISTER_DE25_DDRAM2_AP`, in a commit of their own, so that they can go if the
 fit has no room. On the board, look for wrong textures, flicker and sound faults that a build without them does not have,
