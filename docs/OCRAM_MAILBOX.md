@@ -5,16 +5,30 @@ A proposed third path between the HPS and a core, beside the GPO/GPI ("SPI") lin
 **on-chip RAM** (OCRAM, physical `0xFFFF0000`), and the core fetches them as an AXI master on the Cyclone V
 **FPGA-to-HPS bridge**, whose atom `sys/` already instantiates with no port connected.
 
-**Status: the floor, the OSD tier and the SECTOR tier are built, for test cores only.** `MISTER_OCRAM` builds the
+**Status: the floor, the OSD tier, the SECTOR tier and the download tier are built, for test cores only.** `MISTER_OCRAM` builds the
 bridge master, the run latch, the poller, the hello, the EVT ring's writer and its line, and the consumer handshake.
 `MISTER_OCRAM_OSD` and `MISTER_OCRAM_SECTOR_SLOT` each build their half of `sys/hps_ocram_rx.sv`, one walker for both
 host-to-core rings: the OSD half writes the OSD ring's rows into every `osd`'s `osd_buffer` through the LW OSDBUF
 writer's port, and the SECTOR half plays block frames into one `hps_io` slot and posts its REQUEST records ("The
-SECTOR tier as built"). `MISTER_OCRAM_DIAG` adds the diagnostic MARK records, the latency counters, the GPO 27/26
+SECTOR tier as built"). `MISTER_OCRAM_FIO` adds a third host-to-core ring to that walker, ring 1: link frames
+played into `hps_io`'s download block through `lw_link`, with a mark line on `f2h_irq[12]` ("The download tier as
+built"). `MISTER_OCRAM_MOUNT0_SLOT` and `MISTER_OCRAM_MOUNT1_SLOT` add two mount slots beside the SECTOR slot: their
+reads from ring 0 and their writes as EVT records ("The mount slots as built"). `MISTER_OCRAM_DIAG` adds the diagnostic MARK records, the latency counters, the GPO 27/26
 test knobs, the GPO 25 freeze knob and the host-to-fabric torture sink (below); it cannot be built with the SECTOR
-tier. Nothing else in this document is built: no EVT, LANE or PAD tier. The SECTOR tier is benched, not yet fitted
-or run on hardware; several facts the floor rests on are unverified ("What is not verified", at the end). It is published with the LW framework so that
-core and host authors can read both paths side by side and say which they would build.
+tier. `MISTER_OCRAM_UIO` widens ring 1 to the UIO and OSD selects, `MISTER_OCRAM_EVT` posts the events tier's records
+and `MISTER_OCRAM_LANE` the capture frames' REPLY records ("Records"), each PROVISIONAL. Nothing else in this document
+is built: no PAD ring, and no H_BIND LANE or PAD function. The SECTOR, download, mount, UIO, events and capture
+tiers are benched, not yet fitted or run on hardware; several facts the floor rests on are unverified ("What is not
+verified", at the end). It is published with the LW framework so that core and host authors can read both paths
+side by side and say which they would build.
+
+**On the DE25-Nano** the same shared files build the mailbox, wired in `sys/de25/sys_top_de25.sv`: the master
+reaches the HPS's on-chip RAM (512 KiB at `0x0`; the mailbox's 64 KB at its offset `0x0000`) through
+`de25_f2h_ocram` on the fpga2hps port (ACE5-Lite), on `clk_ddr` (the DE10's `clk_100m` slot), with one OSD select
+(`OCRAM_FIO_SELS` `0111` under `MISTER_OCRAM_UIO`). `MISTER_OCRAM` there needs `MISTER_DE25_VIDEO`, and a DE25 build
+needs `MISTER_LW` inside `hps_io` too (`de25_needs_MISTER_LW`). The differences, the addresses and what is unverified
+on that board: docs/DE25.md, "The OCRAM mailbox". A non-OKAY response is handled as on the DE10 ("Bus errors",
+below); whether the DE25's ACE5-Lite attributes ever draw one is unverified.
 
 - **The core sees nothing new.** OSD rows land in the same `osd_buffer`, blocks arrive as the same
   `sd_ack`/`sd_buff_wr`/`sd_buff_dout` strobes, exactly as with the LW tiers.
@@ -51,15 +65,21 @@ The two floors share the crossing cells of `sys/lw_cdc.sv` and the HPS reset tha
 | macro (proposed) | builds | needs | cost (ESTIMATED, by analogy with the fitted LW blocks less their FIFOs) |
 |---|---|---|---|
 | `MISTER_OCRAM` | the floor: the bridge master, its arbiter and poller, the hello, the core-to-host ring's writer and its interrupt line, one GPI bit | - | 180-260 ALMs, no block memory |
-| `MISTER_OCRAM_OSD` | OSD rows from the OSD ring into each `osd`'s `osd_buffer`, through the LW OSDBUF writer's port | the floor | 60-80 ALMs |
-| `MISTER_OCRAM_SECTOR_SLOT` and its geometry | block read frames for one `hps_io` slot whose blocks the core can ask for again (a disc); its requests as records | the floor and `MISTER_LW` (it drives the LW sector bits of `HPS_BUS`); not `MISTER_OCRAM_DIAG`, not `MISTER_LW_SECTOR_SLOT` | about 130 ALMs beside the OSD tier, about 250 alone |
-| `MISTER_OCRAM_EVT` | the status back-channel and `hps_io`'s flags as records | the floor | 70-120 ALMs |
-| `MISTER_OCRAM_LANE` | link frames from a ring into the frame-lane player; replies as records | `MISTER_OCRAM_EVT` | 130-180 ALMs |
+| `MISTER_OCRAM_OSD` | OSD rows from the OSD ring into each `osd`'s `osd_buffer`, through the LW OSDBUF writer's port | the floor (`ocram_tier_needs_MISTER_OCRAM`) | 60-80 ALMs |
+| `MISTER_OCRAM_SECTOR_SLOT` and its geometry | block read frames for one `hps_io` slot whose blocks the core can ask for again (a disc); its requests as records | the floor (`ocram_tier_needs_MISTER_OCRAM`) and `MISTER_LW` (it drives the LW sector bits of `HPS_BUS`); not `MISTER_OCRAM_DIAG`, not `MISTER_LW_SECTOR_SLOT`; `MISTER_OCRAM_BLKSZ` equal to `hps_io`'s `BLKSZ`, checked for the SECTOR tier alone too (`ocram_blksz_differs_from_hps_io`); the slot 0-9 and VDNUM at most 10 (`ocram_slot_outside_0_to_9`) | about 130 ALMs beside the OSD tier, about 250 alone |
+| `MISTER_OCRAM_FIO` (PROVISIONAL), `MISTER_OCRAM_FIO_GAP` (4-7, default 4), `MISTER_OCRAM_FIO_RING` (log2 words, 2-10 or 13, default 10) | file downloads: link frames from ring 1 into `hps_io`'s download block through `lw_link`, and ring 1's mark line | the floor (`ocram_tier_needs_MISTER_OCRAM`); not `MISTER_LW_LANE` (`link_on_two_players`) | 110-150 ALMs (ESTIMATED) |
+| `MISTER_OCRAM_UIO` (PROVISIONAL) | write-only link frames on the UIO select (0) and both OSD selects (2 HDMI, 3 VGA) from ring 1, played by the download tier's player into `hps_io`'s, `sys_top`'s and each `osd`'s own decoders; declared by C_K[9]'s select mask, no C_CAPS bit | `MISTER_OCRAM_FIO` (`ocram_uio_needs_MISTER_OCRAM_FIO`) | about 10 ALMs (ESTIMATED) |
+| `MISTER_OCRAM_MOUNT0_SLOT`, `MISTER_OCRAM_MOUNT1_SLOT`, `MISTER_OCRAM_MOUNT_FRAME` (one block, `32 << BLKSZ` words, to 1,020; default 128) (PROVISIONAL) | two mount slots (block slot index 1, 2) through `lw_save_mux`: reads from ring 0, writes as WRITE records; one block a request, `sd_blk_cnt` 0 (checked in simulation, PROVISIONAL) | `MISTER_OCRAM_SECTOR_SLOT` (`ocram_mount_needs_MISTER_OCRAM_SECTOR_SLOT`), so `MISTER_LW`; not `MISTER_LW_SECTOR_SLOT`; `MISTER_OCRAM_BLKSZ` (default 2) equal to `hps_io`'s `BLKSZ` (`ocram_blksz_differs_from_hps_io`, PROVISIONAL); each slot 0-9 (`ocram_slot_outside_0_to_9`); the mount slots also take the floor (`ocram_tier_needs_MISTER_OCRAM`) | 195-205 ALMs (ESTIMATED) |
+| `MISTER_DISABLE_SPI_OSD` (PROVISIONAL, test-only) | removes `osd.v`'s SPI row writes (`0x20`); declared by C_CAPS bit 17 | `MISTER_OCRAM_OSD` or `MISTER_LW_OSD` (`spi_osd_off_needs_an_osd_tier`) | -36 ALMs (ESTIMATED) |
+| `MISTER_DISABLE_SPI_BLK` (PROVISIONAL, test-only), `MISTER_DISABLE_SPI_BLK_UNUSED` (a slot mask, default 0) | removes `hps_io`'s block arms (`0x16`-`0x18`) and ties the commit mark to 0; declared by C_CAPS bit 16 | every slot below VDNUM on the SECTOR or a mount slot, or in the mask, never both (`spi_blk_off_needs_a_block_tier`, `spi_blk_off_slot_without_a_tier`, `spi_blk_off_unused_slot_on_a_tier`), and no tier slot at or above VDNUM (`spi_blk_off_tier_slot_outside_vdnum`); the LW SECTOR family is not counted | -60 ALMs (ESTIMATED) |
+| `MISTER_OCRAM_EVT` (PROVISIONAL) | `hps_io`'s core->host flags as STATUS, INFO, UPLOAD and RUMBLE records on the EVT ring, bound by H_BIND bit 8; declared by C_CAPS bit 11 | the floor (`ocram_evt_needs_MISTER_OCRAM`), `MISTER_LW` (`ocram_evt_needs_MISTER_LW`), never `MISTER_LW_EVT` (`evt_on_two_tiers`) | 90-110 ALMs (ESTIMATED) |
+| `MISTER_DISABLE_SPI_EVT` (PROVISIONAL, test-only) | removes `hps_io`'s event replies (`0x29`, `0x36`, `0x3C`, `0x?3F`); declared by C_CAPS bit 18 | `MISTER_OCRAM_EVT` (`spi_evt_off_needs_MISTER_OCRAM_EVT`) | -40 ALMs (ESTIMATED) |
+| `MISTER_OCRAM_LANE` (PROVISIONAL) | capture LFRAMEs on ring 1: the download tier's player samples each link word's reply and the master posts one REPLY record a frame on the EVT ring; declared by C_CAPS bit 12 | `MISTER_OCRAM_FIO` (`ocram_lane_needs_MISTER_OCRAM_FIO`); it does not need `MISTER_OCRAM_EVT`, and the two build together | 60-80 ALMs (ESTIMATED) |
 | `MISTER_OCRAM_PAD` | pad stores from a ring | the floor | 40-60 ALMs |
 | `MISTER_OCRAM_CONFSTR` | the configuration string as one record after the hello | `MISTER_OCRAM_EVT` | 30-50 ALMs |
 | `MISTER_OCRAM_BELL` | an LW register whose store starts a poll at once (only if the poll proves too slow) | both floors | 10-20 ALMs |
 | `MISTER_OCRAM_POLL` | the idle poll period, as a power of two of `clk_100m` cycles (default 12: 41 us) | the floor | - |
-| `MISTER_OCRAM_DIAG` | test-core diagnostics: MARK records with the latency counters (below), and the GPO 27/26 knobs | the floor | test cores only |
+| `MISTER_OCRAM_DIAG` | test-core diagnostics: MARK records with the latency counters (below), and the GPO 27/26 knobs | the floor (`ocram_tier_needs_MISTER_OCRAM`) | test cores only |
 
 **The set menu.** Move bulk to the mailbox and pads to the LW window; leave status and events on the link unless a
 measurement says otherwise, because each of them costs more fabric off the link than on it. Every cost is
@@ -96,7 +116,9 @@ counters, and the OSD walker's finished-row count and deepest fill, fill a VERDI
 
 With `MISTER_OCRAM_OSD`, GPO 25 is a freeze knob that models a stopped `clk_sys`: while it is 1 the OSD writer
 latches a word but writes no byte, launches no done and reports not at rest, so a hello waits unechoed until it
-is cleared. Without `MISTER_OCRAM_DIAG` GPO 25 is never read.
+is cleared. Without `MISTER_OCRAM_DIAG` GPO 25 is never read. The freeze (`frz`) is GPO 25 through one `lw_arst`
+on `clk_sys`: it rises 2 `clk_sys` edges after GPO 25 rises and falls 4 edges after it falls, and is up for the
+first 4 edges after configuration. `tb/static.sh` checks that nothing else drives it.
 
 The host side of all of this is `tb/hps/ocram_probe.c` (usage in its header; `tb/hps/kmod/ocram_wc.c` is the
 write-combined map's test module). `torture --map <m>` runs the ring full, as fast as the fabric consumes.
@@ -118,7 +140,10 @@ One module wires the existing `cyclonev_hps_interface_fpga2hps` atom at its 32-b
 drives it.
 
 - **It runs on `clk_100m`** (`h2f_user0_clk`), and no fabric reset holds it. It never abandons a transaction it has
-  started: a core reset, a stopped `clk_sys` or a host that has gone cannot leave one in flight.
+  started: a core reset, a stopped `clk_sys` or a host that has gone cannot leave one in flight. While the HPS
+  reset is seen, and in the cycle it ends, a transaction no part of which the bridge has accepted keeps its VALIDs
+  low and is dropped when the reset ends, so a bridge that leaves reset first sees no handshake and owes no
+  response. Outside the reset the cycles are as before.
 - **It cannot address anything but the mailbox.** Address bits 31:16 are the constant `0xFFFF`, so it reaches the
   on-chip RAM and nothing else; through this bridge a fabric master could otherwise reach HPS memory and peripherals.
   Inside the RAM every address is a constant base plus an index masked to its ring's size, and the sum is below
@@ -137,7 +162,44 @@ drives it.
 
 Consumers run on `clk_sys`. Each fetches one word at a time through one held-data handshake built from the cells of
 `sys/lw_cdc.sv`, so no crossing carries a clock ratio and none reaches a video clock. That is why no FIFO is needed:
-the RAM is the queue, and the consumer's own pace sets the fetch rate.
+the RAM is the queue, and the consumer's own pace sets the fetch rate. The held-data crossing (`lw_xfer`,
+`sys/lw_cdc.sv`) captures two destination cycles after its toggle launches, so `clk_sys` must be below about 220 MHz: two
+`clk_sys` periods must exceed the constraints' 8 ns net delay plus setup (as docs/LW_BRIDGE.md, "Clock-domain contracts").
+
+### The layers
+
+The master and the consumer are each a wrapper over one module a job, and every module with logic but the
+crossings (`ocram_xing`, `hps_ocram_evt`) has one clock. A boundary between them is ports, never an SV `interface`.
+
+| layer | module | file | clock | holds |
+|---|---|---|---|---|
+| config | - | `sys/ocram_cfg.vh` | - | the `.qsf` macros as localparams, once: the tiers' enables, the geometry, the select mask, C_CAPS. `sys_top.v`, `hps_ocram_master.sv` and `hps_io.sv` include it |
+| bus | `ocram_axi` | `sys/ocram_axi.sv` | `clk_100m` | the AXI3 engine, one single-beat transaction at a time |
+| access | `ocram_arb` | `sys/ocram_arb.sv` | `clk_100m` | the pick over the request ports, fixed order then the consumers round robin; a mux of held requests |
+| session | `hps_ocram_master` | `sys/hps_ocram_master.sv` | `clk_100m` | the run latch, the phase, the poller, the hello's stores, C_STATE, C_BIND, the two lines; the record sources |
+| records out | `ocram_evt_wr` | `sys/ocram_evt_wr.sv` | `clk_100m` | the EVT ring's head, tail and free words; one record at a time from its sources, and its abandon |
+| records in | `ocram_ring_rd` | `sys/ocram_ring_rd.sv` | `clk_100m` | the walker: the ring table by ring id, the head read, the length check, the fetch, the tail store, the faults; one `ocram_bind` (`sys/ocram_bind.sv`) a block slot |
+| mount write | `ocram_mnt_wr` | `sys/ocram_mnt_wr.sv` | `clk_100m` | a mount WRITE's words, pulled from the feeder through the crossing for its record |
+| crossing | `ocram_xing` | `sys/ocram_xing.sv` | both | every `lw_xfer`, `lw_sync` and `lw_fence` between the walker and the sinks |
+| sinks | `ocram_osd_wr`, `hps_ocram_sfeed`, `hps_ocram_fplay`, `ocram_blk_req` | `sys/ocram_osd_wr.sv`, `sys/hps_ocram_rx.sv` (both), `sys/ocram_blk_req.sv` | `clk_sys` | one consumer's rules each: the OSD writer, the SECTOR feeder, the download player, the block slots' request records |
+| link words | `lw_link_seq` | `sys/lw_lane.sv` | `clk_sys` | a player's link-word sequencer (own, hold, the select, the strobe, the gap), shared by the download player and the LW lane's; each player keeps its source and answers |
+
+`hps_ocram_rx` (`sys/hps_ocram_rx.sv`) wires the walker, the crossing and the sinks; `hps_ocram_evt`, the events
+tier's port, and the DIAG modules sit in `sys/hps_ocram_master.sv`. Three port bundles carry everything between
+the layers:
+
+- **B1, the bus request** (requester to `ocram_arb`): `req`, `we`, `off[15:0]`, `wdata[31:0]` and `counted` (the DIAG
+  counters time it), one of each a port, held until `grant`; the engine's done then completes it, a consumer port's as
+  `c_done` and `c_rdata` with the engine's ok. The walker's port is `c_req`, `c_we`, `c_off`, `c_wdata`, back
+  `c_grant`, `c_done`, `c_ok`, `c_rdata`. `ocram_evt_wr` asks on the same bundle, a store each.
+- **B2, the record source** (source to `ocram_evt_wr`): `post`, `hdr[31:0]` (the header as stored), `wv`, `wd[31:0]`;
+  back `start` (the header store's launch), `wtake` (a payload word's) and `pub` (the head store's done: published).
+  The writer's `drop` abandons the record open. Its sources, in priority order: BIND, the SECTOR slot's REQUEST, a
+  mount slot's REQUEST or WRITE, REPLY, the events tier's records, and DIAG's MARK and VERDICT.
+- **B3, the record sink** (crossing to sink, `clk_sys`): `w_v`, `w_head`, `w_d[31:0]` held until answered (a block
+  sink adds `w_k`, `w_wr`); back `a_go`, `a_code[1:0]`, `a_d[31:0]`, `rest`. `ocram_xing` gives each sink its own
+  valid and head (`o_v`/`o_head`, `s_v`/`s_head`, `f_v`/`f_head`) beside the shared `w_d`, and takes each sink's
+  answer apart. The OSD writer answers with `a_go` alone.
 
 ### The map
 
@@ -147,10 +209,11 @@ later layout needs no host change.
 | offset | size | ring | *r* | direction | carries |
 |---|---|---|---|---|---|
 | `0x0000` | `0x0100` | control page | - | both | the hello, binds, every index, the fabric's descriptors |
-| `0x0400` | `0x0400` | PAD | 0 | host to core | pad stores |
+| `0x0400` | `0x0400` | PAD | 0 | host to core | pad stores (not built; never in a build with the mount ring) |
 | `0x1000` | `0x1000` | LANE | 1 | host to core | link frames |
 | `0x2000` | `0x2000` | OSD | 2 | host to core | image rows, 65 words each |
-| `0x4000` | `0x2000` | EVT | 3 | core to host | status, block requests, replies |
+| `0x4000` | `0x2000` | EVT | 3 | core to host | status, block requests, writes, binds, replies |
+| `0x6000` | `0x1000` | mount | 0 | host to core | the mount slots' block frames, 1,024 words (PROVISIONAL) |
 | `0x7000` | `0x8000` | SECTOR | 4 | host to core | block read frames: thirteen of 2,352 bytes |
 | `0xF000` | `0x1000` | never touched | - | - | the boot ROM's workspace |
 
@@ -183,16 +246,17 @@ replaces the firewall").
 | `0x00` | H_HELLO | host | `{0x4F43, nonce[15:0]}`, the nonce never 0; 0 = no session. Stored last |
 | `0x04` | H_BIND | host | the functions the host takes from SPI for the whole session: EVT `[8]`, LANE `[9]`, PAD `[10]`, OSD `[11]` |
 | `0x08` | H_LINE | host | bit *r*: ring *r*'s interrupt line may rise |
-| `0x0C` | H_SECTOR | host | bit 0: the SECTOR slot is served here. It may change within a session ("Records") |
+| `0x0C` | H_SECTOR | host | bit 0: the SECTOR slot is served here; bits 1, 2: the mount slots k = 1, 2 are (PROVISIONAL). Each may change within a session ("Records") |
 | `0x10` + 4*r* | H_IDX[*r*] | host | its head of a host-to-core ring, its tail of a core-to-host ring |
+| `0x30` + 4*r* | H_MARK[*r*] | host | a host-to-core ring's mark, where its descriptor declares a line: `[31]` armed, `[15:0]` an index. Only H_MARK[1] (`0x34`) is built (PROVISIONAL) |
 | `0x80` | C_HELLO | fabric | the master's state, below; in a session, the echo of H_HELLO, stored last |
 | `0x84` | C_VERSION | fabric | `{major, minor}` of the layout |
-| `0x88` | C_CAPS | fabric | `[4:0]` ring *r* is built; `[8]` the bell register; `[9]` a configuration-string record follows the hello; the rest 0 |
+| `0x88` | C_CAPS | fabric | `[4:0]` ring *r* is built; `[8]` the bell register; `[9]` a configuration-string record follows the hello; `[10]` the master posts a BIND record after every C_BIND store (PROVISIONAL); `[11]` the events tier's records (`MISTER_OCRAM_EVT`, PROVISIONAL); `[12]` capture LFRAMEs and REPLY (`MISTER_OCRAM_LANE`, PROVISIONAL); `[16]` the link's block arms are not built (`MISTER_DISABLE_SPI_BLK`), `[17]` nor its OSD row writes (`MISTER_DISABLE_SPI_OSD`), `[18]` nor its event replies (`MISTER_DISABLE_SPI_EVT`) (PROVISIONAL); the rest 0 |
 | `0x8C` | C_STATE | fabric | `[7:0]` hellos taken since configuration; `[12:8]` ring *r* is stopped on a fault; `[20:16]` ring *r* ended the session before this one mid-record |
 | `0x90` + 4*r* | C_IDX[*r*] | fabric | its tail of a host-to-core ring, its head of a core-to-host ring |
-| `0xA4` | C_BIND | fabric | the binds in effect: H_BIND's bits, and bit 0 = the SECTOR slot's mux is on the mailbox side. Stored at every change; a bind or its drop has taken effect when this word shows it |
+| `0xA4` | C_BIND | fabric | the binds in effect: H_BIND's bits, bit 0 = the SECTOR slot's mux is on the mailbox side, bits 1, 2 = each mount slot's is (PROVISIONAL). Stored at every change; a bind or its drop has taken effect when this word shows it |
 | `0xB0` + 4*r* | C_RING[*r*] | fabric | `{kind[31:27], line ordinal[26:22], log2 words[21:18], 0[17:14], offset in words[13:0]}`; kind is the function's kind in the LW directory (PAD 1, SECTOR 2, OSD 3, EVT 4, LANE 5); 0 = absent |
-| `0xD0` + 4*n* | C_K[*n*], *n* 0-11 | fabric | `[0..7]` SECTOR: the SECTOR block's K0-K7 for its one slot, with K0's FIFO field 0 and K2 = 1. `[8]` OSD: OSDBUF's K0, `{rows, row bytes}`. `[9..11]` 0 |
+| `0xD0` + 4*n* | C_K[*n*], *n* 0-11 | fabric | `[0..7]` SECTOR: the SECTOR block's K0-K7 for its one slot, with K0's FIFO field 0 and K2 = 1. `[8]` OSD: OSDBUF's K0, `{rows, row bytes}`. `[9]` the download tier: `{select mask[31:16], gap[15:0]}`, mask bit *s* set when an LFRAME may name `sel` *s*: `0x0002` (select 1, the file-I/O block), or with `MISTER_OCRAM_UIO` `0x000F` (also 0 UIO, 2 OSD on HDMI, 3 OSD on VGA; `0x000B` with `MISTER_DEBUG_NOHDMI`) (PROVISIONAL). `[10..11]` the mount slots k = 1, 2: `{RD 0x01[31:24], slot[19:16], frame words[12:0]}`, 0 for an undeclared slot (PROVISIONAL) |
 
 | C_HELLO | the master is | stored by |
 |---|---|---|
@@ -287,24 +351,98 @@ The mirrored danger is **a fabric transaction in flight while the bridge is rese
   re-reads the host's tail back to back, so the line falls within a few transactions of the store that empties the
   ring. A host that re-arms sooner sees one more interrupt and an empty ring; its drain must take one empty pass.
   A host with no interrupt node reads C_IDX from its loop instead: one memory read.
+- **The mark line: one per host-to-core ring that declares one.** It is high while H_MARK[*r*] is armed and the
+  ring's tail has reached its index (`(C_IDX[r] - index) & 0x8000` is 0), and while it is high the master re-reads
+  H_MARK[*r*] back to back, so it falls within a few transactions of a store that disarms it or moves the index
+  ahead. Only ring 1 builds it: ordinal 5, `f2h_irq[12]`. A host with no node for it reads C_IDX[1] instead.
+- **A line's re-reads and the stores take turns,** and each bounds the other. After a re-read one waiting store or
+  consumer goes (a record's store, the C_BIND store a record waits behind, a ring's walker); after it the line re-reads.
+  Counted in transactions that start after the request, if a poll pass ends within its period:
+  - A record's store or a C_BIND store waits for **at most 8**: one re-read, one poll pass (6 reads, once a period) and a
+    C_STATE store. Between passes it is one.
+  - H_IDX[3], with the EVT line up, and H_MARK[1], with the mark line up, are read again within **10**, both lines up
+    and records without a pause (4 between passes). So the line falls within 10 of the host's store, and a few more
+    cycles.
+  In the bench at the rig's transaction rate (`tb/ocram_tb.sv` LE12) a store waited at most 103 cycles of `clk_100m`,
+  and the reads were at most 85 (H_IDX[3]) and 74 (H_MARK[1]) cycles apart.
 
 ### Records
 
 | ring | kind | payload | meaning |
 |---|---|---|---|
 | OSD | `0x01` ROW, `arg` = row | 64 words: the row's 256 bytes | written into `osd_buffer` as the LW OSDBUF writer does, under the same guard |
-| SECTOR | `0x10` FRAME, `arg` = slot index | the LBA, then the frame's words | played into the slot if it answers the core's standing request |
-| EVT | `0x20` STATUS | four words | a status transfer landed, whole |
-| EVT | `0x21` REQUEST, `arg` = slot index | the LBA | the bound slot's request stands and the ring holds no answer, including a request that already stood when the bind arrived |
-| EVT | `0x22` REPLY | reply words | the frame lane's captured replies |
+| SECTOR | `0x10` FRAME, `arg` = `{blk_cnt[5:0], k[1:0]}`, 0 | the LBA, then the frame's words | played into the slot if it answers the core's standing request |
+| mount | `0x10` FRAME, `arg` = `{blk_cnt[5:0], k[1:0]}`, k 1 or 2 | the LBA, then the block's `(blk_cnt + 1) << (BLKSZ + 5)` words | played into slot k if it answers its standing read with that LBA and length (PROVISIONAL) |
+| EVT | `0x20` STATUS, `arg` 0, `len` 4 | `status_req`, `[31:0]` first | a status transfer landed, whole (PROVISIONAL) |
+| EVT | `0x28` INFO, `arg` = the info byte, `len` 0 | none | the core raised `info_req` (PROVISIONAL) |
+| EVT | `0x29` UPLOAD, `arg` = `ioctl_upload_index`, `len` 0 | none | the core raised `ioctl_upload_req` (PROVISIONAL) |
+| EVT | `0x2A` RUMBLE, `arg` = pad (0-5), `len` 1 | `{16'd0, level}` | a pad's rumble level differs from the last posted (PROVISIONAL) |
+| EVT | `0x21` REQUEST, `arg` = `{blk_cnt[5:0], k[1:0]}` | the LBA | the bound slot's request stands and the ring holds no answer, including a request that already stood when the bind arrived |
+| EVT | `0x26` WRITE, `arg` = `{blk_cnt[5:0], k[1:0]}`, `len` = 1 + n | the LBA, then the block's n words | mount slot k's write, read from the core's buffer; its head store is the publish (PROVISIONAL) |
+| EVT | `0x27` BIND, `arg` = C_BIND[7:0], `len` 0 | none | posted after every C_BIND store (PROVISIONAL) |
+| EVT | `0x22` REPLY, `arg` = the capture frame's `arg`, echoed whole, `len` = its `len` | word *i* = `{reply[2i+1], reply[2i]}`, low half first; past an odd frame's end the high half is 0 | one capture frame played; `reply[j]` is `io_dout \| io_dout_sys` at link word *j*'s acknowledge, *j* = 0 the opcode's (PROVISIONAL) |
 | EVT | `0x23` MARK, `arg` = ring | its deepest fill | a ring's high-water mark, for sizing |
 | EVT | `0x24` CONFSTR | the string, four bytes a word | the configuration string, once after the hello |
-| LANE | `0x30` LFRAME, `arg` = select and capture | the opcode word, then data words | one link transaction, as the LW frame lane plays it |
+| LANE | `0x30` LFRAME, `arg` = `{odd[7], tag[6:3], capture[2], sel[1:0]}` | the opcode word, then data words, two a ring word | one link transaction on select `sel`, as the LW frame lane plays it; `tag` and `capture` 0 unless `MISTER_OCRAM_LANE` (PROVISIONAL) |
 | PAD | `0x40` STORE, `arg` = pad | two words | one pad set-command |
 
 - **OSD.** A byte in rows 8-15 sets highres, as an LW or SPI write does, so a host sends an SPI OSD control word
   only when the OSD ring is drained (`C_IDX` equals its head), and binds the OSD before its first row. There is no
   atomic flip: a repaint is visible as it lands.
+- **FRAME, REQUEST and WRITE share one `arg`,** `{blk_cnt[5:0], k[1:0]}`. For k = 0 (the SECTOR slot) it is 0 in
+  both directions: the frame's length is C_K[4]'s.
+- **BIND `0x27`:** `arg` = C_BIND[7:0], no payload. Posted after every C_BIND store, under the rule that holds the
+  bit-0 drop behind a record in flight. A REQUEST read before a BIND record that shows its slot's bit clear is void.
+- **Capture (`MISTER_OCRAM_LANE`, PROVISIONAL).** An LFRAME with capture (`arg[2]`) takes any tag and a `len` of
+  1-1,020; one without capture still needs tag 0. It is held, unconsumed and unplayed, until the EVT ring has
+  `len + 1` words free, and the frames behind it on ring 1 wait with it while rings 0, 2 and 4 are served. Then
+  its REPLY's header is written, the frame plays, and each ring word's two replies follow as payload: one REPLY a
+  capture frame, in frame order. The record is open while the frame plays, so other records wait behind it; it
+  goes after an owed BIND, REQUEST or WRITE and before the events tier's records, and needs no H_BIND bit. A build
+  without the lane skips a capture frame by length. A host gates capture frames on C_CAPS bit 12.
+- **C_IDX[1] past a capture means its REPLY is published.** The head store C_IDX[3] is answered before the tail store
+  C_IDX[1] that passes the frame begins: the walker owes the tail only once the last payload word's store is granted,
+  the record writer then asks for the head (or for that word again, if it was answered non-OKAY) on a port above the
+  walker's, and one transaction is in flight at a time. So a host that reads C_IDX[1] at a capture's end, then
+  C_IDX[3], finds the REPLY. The exceptions:
+  - **The head store is answered non-OKAY.** The writer does not look at that answer: its own head moves on, the
+    control word stays old, nothing retries it, and C_IDX[1] passes the frame. The REPLY shows, whole and in its
+    place, with the next head store that lands, whichever record's it is; if none comes before the session ends,
+    never. The host rule: match a REPLY by its tag, never by its count or place, and drop one it no longer waits for.
+  - **The EVT ring has stopped on a fault** (C_STATE bit 11). A capture already playing plays to its end and C_IDX[1]
+    passes it, with no REPLY. One not yet started is held, and ring 1 with it, plain frames behind it too, until a new
+    hello; C_STATE bit 9 stays 0, and the OSD ring is served (the block slots' binds drop, as on any ring 3 fault).
+    Plain frames ahead of it still play. The host rule: on bit 11, stop waiting for REPLYs and say a new hello.
+  - **The session ends.** The tail store is not made, no head is stored for a part REPLY, and the control words are
+    stale.
+- **A line held high does not hold up the records.** While the EVT line or the mark line is up its re-reads and the
+  waiting stores take turns ("Doorbells"), so a capture, any other record and a C_BIND store start and end beside an
+  unread record or a reached mark. After a failed head store the ring reads empty and the EVT line stays high until
+  the next head store lands: a host that takes the line sees an interrupt with nothing to read.
+- **Frame lengths on ring 1.** A plain LFRAME may fill the ring less its header: 1,023 ring words (2,046 link words) at
+  the default size, 8,191 (16,382) at `MISTER_OCRAM_FIO_RING` 13. A capture frame stops at 1,020 ring words (2,040
+  link words); a longer one is skipped by length, silently, with no REPLY.
+- **Captures beside the events.** The EVT ring holds 2,048 words. A capture of *n* link words costs it
+  `(n + 1) / 2 + 1`, so a 512-byte sector (259 link words with its three-word header) costs 131 and at most 15 fit,
+  which leaves 83 words that captures of that size cannot take, however many are outstanding. One of every event (a
+  STATUS, an INFO, an UPLOAD and six RUMBLEs) is 19 words. Captures of other sizes can fill the ring: a host keeps the
+  sum of its captures' costs, published or unread, at least 19 words below 2,048 for each set of events it may leave
+  unread. Two captures of 2,040 link words leave 6.
+  With no room nothing is lost: a level and the last status wait in `hps_io` and are posted once the host reads.
+  An event raised while a REPLY is open waits for it, one capture, and goes before the next one.
+- **The events tier's records (`MISTER_OCRAM_EVT`, PROVISIONAL).** Each cause is latched in `hps_io` on its edge,
+  bound or not, as the link's `0x29`/`0x36`/`0x3C` replies latch it; a record is posted only while C_BIND bit 8 is
+  stored 1, so a cause standing at the bind is its first record. STATUS is one transfer, whole: a later transfer
+  replaces an unposted one, and a STATUS whose flag moves while it is written is abandoned (its head never stored)
+  and the later one posted. A RUMBLE is posted while a pad's level differs from the last posted, which is 0 at each
+  hello. They go behind an owed BIND, REQUEST or WRITE. The fabric reads one offer at a time from `hps_io`'s port
+  (`hps_ocram_evt`, a 42-bit word), so a STATUS is four offers; an INFO or UPLOAD taken in the cycles before a
+  session ends can be lost, and a host re-reads the status at each hello.
+  A build without the SECTOR tier posts no BIND record (C_CAPS bit 10 clear): the events bind is in effect when
+  C_BIND shows bit 8.
+- **The mount slots** each keep the SECTOR slot's rule: a request that already stands when its bind arrives is that
+  bind's first REQUEST. A host that has stopped polling GET_SDSTAT relies on it.
+- **Ring 1:** no bind bit. A published LFRAME is played; nothing is taken from the link.
 - **Block frames** carry their slot and LBA. While no request stands, the frame at the ring's tail waits. When one
   stands, the fabric plays the tail frame if it answers it and discards it if it does not, and posts a REQUEST when
   the ring holds no answer. So a host may queue blocks ahead of the core's requests, and a wrong guess costs only
@@ -333,9 +471,20 @@ The mirrored danger is **a fabric transaction in flight while the bridge is rese
   that stood on the mailbox then shows in the SPI poll, and if it still stands at the next bind the fabric posts it
   again. Serve SPI; once C_BIND shows 0 or C_HELLO no longer holds the echo, drain the core-to-host ring, change
   the mount, then set the bit again. No stale frame survives and no request is left unanswered.
-- **Save slots are not carried.** A save slot's read must reach the core whole or not at all, which the SECTOR
-  block keeps by holding the frame in its FIFO; a consumer with no FIFO cannot withdraw a frame that the session's
-  end cuts short. Save slots stay on SPI, or on the SECTOR block of `docs/LW_BRIDGE.md` where that is built.
+- **Mount slots are carried, with no hold and no staging.** A block the session's end cuts ends as a SECTOR frame
+  does: a read is zero-filled from the cut, a WRITE is never published, and the core never waits. A published frame
+  plays whole while RUN stays up.
+
+**Bus errors.** On the DE10 a non-OKAY response comes only from a protection fault; the master's own bounds keep it
+inside the mailbox. It is still handled:
+- **A store** answered non-OKAY is made again at the same offset and not committed; a record's head store is the
+  publish and is the exception: a failed one is not made again, and its record shows with the next head store
+  ("Records", capture). A failed C_BIND store is made again before its BIND record. Retries
+  continue until the session ends.
+- **A ring read or tail store** answered non-OKAY is retried up to 7 times in a row for that ring; the 8th in a row
+  faults the ring (its C_STATE fault bit) until the next hello. The LANE capture keeps retrying. A mount or download
+  record faulted mid-payload leaves its consumer waiting for the rest, as any ring fault does.
+- These cases (`tb/ocram_tb.sv` cases 31 and 32, BRESP and RRESP SLVERR injection) pass under `tb/run.sh` arm O.
 
 ### The SECTOR tier as built
 
@@ -343,7 +492,7 @@ The mirrored danger is **a fabric transaction in flight while the bridge is rese
 default 128), `MISTER_OCRAM_SECTOR_GAP` (cycles between strobes, 2-15, default 2) and `MISTER_OCRAM_BLKSZ` (`hps_io`'s
 BLKSZ, default 2) declare it; a 2,352-byte disc frame is 588 words at BLKSZ 3. A build stops naming its guard
 without `MISTER_LW` (`ocram_sector_needs_MISTER_LW`), with `MISTER_OCRAM_DIAG` (`ocram_sector_excludes_MISTER_OCRAM_DIAG`:
-the torture sink and the REQUEST writer share ring 4's span and the EVT writer), beside `MISTER_LW_SECTOR_SLOT`
+the torture sink and the disc slot share ring 4's span), beside `MISTER_LW_SECTOR_SLOT`
 (`sector_slot_on_two_feeders`), and at a frame or gap outside those ranges (`ocram_sector_unservable_geometry`).
 The hello stores C_CAPS bit 4, C_RING[4] = `{kind 2, no line, 8,192 words, 0x7000}` and C_K[0, 1, 2, 4, 5]: K0
 `{0, gap}`, K1 `{BLKSZ[10:8], wide[0]}`, K2 = 1, K4 `{RD 0x01, slot[19:16], frame words[12:0]}`, K5 = 32 (LBA bits);
@@ -362,15 +511,109 @@ K3, K6 and K7 read 0. The wire items (the kind, the K words, the REQUEST's `arg`
   is read on the poll period, and back to back only while a record can be consumed.
 - **H_SECTOR bit 0 cleared:** a frame being played finishes; the walker then reads H_IDX[4] and stores C_IDX[4] =
   that head, which discards every queued frame; only after that does the mux return to SPI and C_BIND bit 0 = 0 get
-  stored. That store waits for a REQUEST record in flight to finish, and no REQUEST starts once the drop is owed.
-- **A fault** on ring 4 (a head more than the ring ahead, a length past the head: C_STATE bit 12) or on ring 3 (C_STATE
-  bit 11) drops the bind the same way, without the flush. A session that ends mid-record sets bit 20 at the next
-  hello.
+  stored. Every C_BIND store waits for a record in flight to finish, no REQUEST starts once a store is owed, and the
+  store's BIND record (C_CAPS bit 10) is the next record posted.
+- **A fault** on ring 4 (a head more than the ring ahead, a length past the head: C_STATE bit 12) drops the bind the
+  same way, without the flush: the head it would flush to is not trusted. A fault on ring 3 (C_STATE bit 11) drops it
+  as a cleared H_SECTOR bit does, the flush included (a flush that reads a bad head sets bit 12 and stores no tail),
+  and its C_BIND store has no BIND record: the EVT ring posts nothing more. Neither bind is taken again before a
+  hello. A session that ends mid-record sets bit 20 at the next hello.
 - **The feeder** (`clk_sys`) re-creates `hps_io`'s strobes as the SECTOR block's primary feeder does, cycle for cycle
   from the ack's rise (the trace-compare bench, arm C of `tb/run.sh`): with `io_wide` two 16-bit strobes a word, else
   four bytes, GAP apart, the first GAP after the ack. Each word is held in the crossing's capture register until its
   strobes have issued. It zero-fills the rest of a frame on the consumer's reset, or once the session's enable or the
   bind level has been low for two cycles while a word is awaited.
+
+### The mount slots as built
+
+`MISTER_OCRAM_MOUNT0_SLOT` and `MISTER_OCRAM_MOUNT1_SLOT` (each an `hps_io` slot, 0-15, neither the SECTOR slot nor the
+other's) and `MISTER_OCRAM_MOUNT_FRAME` (the largest request in 32-bit words: one block, `32 << BLKSZ`, to 1,020;
+default 128) declare them; a build stops on an unservable one (`ocram_mount_unservable_geometry`) and without `MISTER_OCRAM_SECTOR_SLOT`
+(`ocram_mount_needs_MISTER_OCRAM_SECTOR_SLOT`), whose feeder, walker and record writer they share. The core hooks
+each slot through `lw_save_mux`, its `core_din` the slot's `sd_buff_din`. The hello stores C_CAPS bit 0, C_IDX[0] = 0,
+C_RING[0] = `{kind 2, no line, 1,024 words, 0x6000}` (`0x10281800`) and C_K[10, 11]. Every wire item here is
+PROVISIONAL.
+
+- **The binds:** H_SECTOR bit k asks for mount slot k and C_BIND bit k answers, under the SECTOR slot's rules, with
+  no flush: no frame waits in ring 0.
+- **A request** crosses from `clk_sys` as `{k, wr, blk_cnt, offered, lba}`, the two slots' records in turn; a block longer
+  than `MISTER_OCRAM_MOUNT_FRAME` is never offered. The save-slot bits of `HPS_BUS` carry no `blk_cnt`, so the
+  Template ties it to 0: one block a request.
+- **A read** is posted at once as REQUEST `{0x21, {blk_cnt, k}, 1}` then the LBA. The host answers with one FRAME on
+  ring 0; the feeder accepts it only if the request stands with that LBA and length, raises the slot's ack and plays
+  `hps_io`'s strobes as for the SECTOR slot. Any other record on ring 0 is skipped by its length.
+- **A write:** the feeder raises the slot's ack, steps the buffer address from 0 and reads each word back through
+  `lw_save_mux`, whose LBA field carries the buffer word while the slot's mux and ack are up. The master posts WRITE
+  `{0x26, {blk_cnt, k}, 1 + n}`, the LBA and the n words, behind a room check of n + 2 words; the ack falls once the
+  head store has landed. With no room the WRITE waits, its ack up.
+- **The read latency is the core's:** the feeder samples `core_din` GAP `clk_sys` cycles after it drives the address,
+  so the buffer must show the word within GAP - 1 cycles of `core_addr` (one registered read stage at the default
+  GAP of 2); a slower buffer needs a larger `MISTER_OCRAM_SECTOR_GAP`.
+- **A WRITE holds the walker** from the launch of its head to the ack's fall: through the wait for n + 2 free EVT words
+  and then the block, so rings 1, 2 and 4 wait behind it for as long as the EVT ring stays short of room, plus up to
+  one block (1,020 words at most).
+- **The record writer** posts every record one at a time: a REQUEST or WRITE starts only while its slot's C_BIND
+  bit is stored 1 and no C_BIND store or BIND is owed; a C_BIND store waits for a record in flight.
+- **A fault** on ring 0 (C_STATE bit 8) or on ring 3 (bit 11) drops both mount binds; a WRITE the ring-3 fault cuts
+  is never published. A session that ends mid-record sets bit 16 at the next hello.
+
+### The download tier as built
+
+`MISTER_OCRAM_FIO` declares it, with `MISTER_OCRAM_FIO_GAP` (cycles between strobes, 4-7, default 4) and
+`MISTER_OCRAM_FIO_RING` (ring 1's log2 words, default 10). A ring of 2-10 sits at `0x1000`; a ring of 13 takes ring
+4's span at `0x7000` and so cannot be built beside the SECTOR tier or `MISTER_OCRAM_DIAG`
+(`ocram_fio_ring_on_ring4_span`). A gap or ring outside those ranges stops the build
+(`ocram_fio_unservable_geometry`), and so does `MISTER_LW_LANE` beside it (`link_on_two_players`: two players on one
+set of link nets). The hello stores C_CAPS bit 1, C_IDX[1] = 0, C_RING[1] = `{kind 5, line 5, log2, 0, offset}`
+(`0x29680400` at the defaults) and C_K[9]. Every wire item here is PROVISIONAL. No H_BIND bit takes ring 1: the
+walker serves it in every session.
+
+- **A record is an LFRAME,** `{0x30, arg, len}` with `arg = {odd[7], 0[6:2], sel[1:0]}` and `len` ring words. Each
+  ring word carries two link words, low half first; `odd` drops the last word's high half. Only a `sel` in C_K[9]'s
+  mask is served: 1 (the FPGA select, the file-I/O block), and with `MISTER_OCRAM_UIO` also 0, 2 and 3 (below). A
+  record of any other kind, a `sel` outside the mask, a non-zero `arg[6:2]` or a zero length is skipped by its length,
+  silently: it is not a fault, and nothing of it reaches the link, so a host gates what it sends on C_K[9] (and on
+  C_CAPS for the bits above `sel`). A head more than the ring ahead, or a length past the head, stops the ring on a
+  fault (C_STATE bit 9); a session that ends mid-record sets bit 17 at the next hello.
+- **The walker** reads H_IDX[1] once it has caught up with the last head it read, and on each poll tick, and serves
+  ring 1 at record granularity, in turn with rings 0, 2 and 4. An LFRAME holds it for the whole play, so those rings
+  wait through every `ioctl_wait` the core raises. Each header and ring word crosses to `clk_sys`; after the record's
+  last word is answered it stores C_IDX[1].
+- **The player** (`clk_sys`) plays a frame as the LW lane's player does, through `lw_link`: it takes the link's nets
+  only between link transactions (no select up, the I/O view on), raises the select, strobes each link word GAP
+  cycles apart, holds the next strobe while `ioctl_wait` (or the link's own wait) is up, and drops the select
+  between frames. A core must raise `ioctl_wait` within GAP - 3 cycles of an `ioctl_wr` to stop the next one. The
+  last ring word is answered only once the select has dropped, so C_IDX[1] reaching a frame's end means the frame
+  has played. With `MISTER_LW_WORDS` that answer also waits N + 1 launches of the WORDS sweep after the drop, so a
+  WORDS read after C_IDX[1] sees the record's effect (docs/LW_BRIDGE.md, "WORDS block"). The session's enable
+  falling ends a frame short: the select drops and the rest of the record is
+  discarded by the walker. The word in flight still waits for its acknowledge, which `ioctl_wait` withholds with no
+  timeout (as it stalls a stock SPI host), so a core that holds `ioctl_wait` high keeps the player, and the next
+  hello's echo, waiting until it drops it or is reset or reloaded (docs/LW_BRIDGE.md, "Playing").
+- **The mark line** (ordinal 5, `f2h_irq[12]`): a host waiting for room stores H_MARK[1] armed half a ring behind
+  its head and waits on the line, and the fabric plays the other half meanwhile. A host waiting for the download to
+  finish stores the mark at its head; the line rises once the last frame has played.
+
+### The UIO and OSD frames as built
+
+`MISTER_OCRAM_UIO` (PROVISIONAL) needs the download tier (`ocram_uio_needs_MISTER_OCRAM_FIO`) and adds no record
+kind and no C_CAPS bit: it widens the walker's select mask, and C_K[9] declares it (`0x000F0004` at gap 4,
+`0x000B0004` with `MISTER_DEBUG_NOHDMI`, which has no HDMI osd). An LFRAME with `sel` 0 is one UIO transaction, with
+`sel` 2 or 3 one transaction on that OSD select. The player is the download tier's, unchanged: it plays only between
+link transactions, into the link's own decoders through `lw_link`, so each frame's end runs the stock steps (the
+RTC and timestamp toggles, the mount strobe's fall, an OSD control word's enable).
+
+- **One select a frame.** The link's OSD transaction raises both OSD selects together; on ring 1 it is two frames,
+  `sel` 2 then `sel` 3, each only if the mask serves it.
+- **A core's own mask.** `MISTER_OCRAM_FIO_SELS` (a 4-bit value, `{osd_vga, osd_hdmi, fpga, uio}`) replaces the
+  mask in C_K[9] and the walker, for a core whose FPGA select is not `hps_io`'s: Minimig sets 13 (selects 0, 2 and
+  3), so a select-1 record is skipped, never played into its floppy decoder. It needs `MISTER_OCRAM_UIO`
+  (`ocram_fio_sels_needs_MISTER_OCRAM_UIO`); without it the mask is as above.
+- **Write-only words.** The frame's replies are not read back. A word whose reply the host acts on stays on the
+  link (or goes by capture, `MISTER_OCRAM_LANE`). So do `0x14` and `0x30`: `0x30` holds its frame on `vs_wait`,
+  and ring 1 behind it, for up to a video frame.
+- **Order.** Ring 1 plays in record order with the downloads; a host that also sends on the link keeps its own
+  order by waiting for C_IDX[1] before the next link word (the fabric does not order the two carriers).
 
 ## What a host must not assume
 
@@ -385,7 +628,8 @@ K3, K6 and K7 read 0. The wire items (the kind, the K words, the REQUEST's `arg`
 - that the top 4 KB (`0xF000`-`0xFFFF`) is the mailbox's: it is never read or written;
 - that the session survives an identification, a core reset through GPO, or an HPS reset;
 - that a bind is in effect because it was stored: C_BIND says when;
-- that a save slot can be served here;
+- that a mount request longer than `MISTER_OCRAM_MOUNT_FRAME` is served by a host that no longer polls: size the
+  macro to the core's largest request;
 - that an index it does not write holds still, or that an index it writes is read at once: the fabric polls;
 - that an interrupt means the ring holds a record: one may arrive after the drain.
 
@@ -397,7 +641,7 @@ transaction unfinished, which is the danger the gate exists for.
 
 ## Measured performance
 
-Measured on a DE10-Nano, 2026-11-22..24 (milestones M0-M7). The full records are kept
+Measured on a DE10-Nano, 2026-11-22..24. The full records are kept
 with the host software that took them.
 
 There are four different rates here, and they are easy to mix up. Every consumer rate is per consumer; consumers
@@ -456,8 +700,21 @@ share the master at record granularity, so two running together split one budget
 - Write-combined ordering with the ring part-full (every torture run kept it full; `torture --band` is the probe, not yet run on the rig).
 - What this traffic costs the other HPS masters (a loaded run lost 3.5 %, not attributed).
 - Read bursts and a multi-word crossing: designed in prose only.
-- The SECTOR tier and `hps_ocram_rx.sv`: benched only (`tb/ocram_tb.sv`, `tb/sfeed_tb.sv`), not fitted, not run on
-  hardware.
+- The cases added by the latest correctness fixes, which pass in simulation but have not run on a board:
+  `tb/ocram_tb.sv` case 30 (VALIDs held low through the HPS reset; the slave model's `hold_w` and `hold_r`), 31 (a
+  store answered SLVERR, retried) and 32 (7 read SLVERRs retried, the 8th faults the ring, the next
+  hello clears it; `inj_rd_cnt`). Those three and the DIAG freeze case 22 are skipped under `tb/run.sh` arm J,
+  whose frozen twin predates the fixes, and arm J compares the AXI valids and readies only outside the HPS reset's
+  window; mount case M7 (a landing request and a WRITE's done in the same cycle); `tb/run.sh` arm X's guard rows (the
+  SECTOR-alone BLKSZ check; `ocram_slot_outside_0_to_9` at SECTOR 10, mount 12, VDNUM 11, and their legal
+  neighbours); and `tb/static.sh`'s checks of the DIAG freeze (one `lw_arst`) and of a mount block's length
+  (written once in each of its places). The normal path keeps its cycles in each.
+- The SECTOR tier, the mount slots and `hps_ocram_rx.sv`: benched only (`tb/ocram_tb.sv`, `tb/sfeed_tb.sv`), not
+  fitted, not run on hardware. The UIO and OSD frames (`MISTER_OCRAM_UIO`) the same: arm U only. The events tier
+  (`MISTER_OCRAM_EVT`, arm I) and `MISTER_DISABLE_SPI_EVT` (arm Y) the same; `sys_top`'s port wiring is not
+  simulated, only the master, `hps_ocram_evt` and `hps_io`. The capture lane (`MISTER_OCRAM_LANE`, arm A, and arm LE
+  with the events tier beside it) the same;
+  its reply word is `hps_io`'s `io_dout` alone in the bench, not `sys_top`'s `io_dout | io_dout_sys`.
 - An alternative Main host driving a real core's menu over the ring on hardware (the probe has; the host path is in diagnosis).
 - A stock Main host.
 - A warm reset with `warmramgrp.enable` cleared: stock U-Boot hangs on a hardware warm reset with or without this

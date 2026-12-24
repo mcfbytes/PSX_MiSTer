@@ -25,7 +25,8 @@
 //     presence bit by hps_io and the primary's request, LBA and mux presence bit by the Template's block reader
 //     (its lw_blk_mux) when SECTOR is built, and nothing else (the Template has no save-slot mux);
 //   - presence: PAD, EVT and SECTOR are listed exactly when built (the Template passes the wide bus to hps_io and
-//     to its block reader's mux), OSDBUF and LANE when built, and COUNT agrees;
+//     to its block reader's mux), OSDBUF and LANE when built, and COUNT agrees; with WORDS (the bench drives a
+//     role table at emu's ports, as a core would) its count word and a read role's mirror through the bridge atom;
 //   - GPI: the ID view reads the core magic (bits 25, 24 and 22 clear); in the I/O view bit 25 is the firewall's
 //     present output, 1, bit 24 its idle register and bit 22 the window's enable register, in every clk_100m cycle
 //     of the run, each moving when its source is forced; without MISTER_LW bits 27:21 are clear;
@@ -178,6 +179,12 @@ localparam TB_EVT = 1;
 `else
 localparam TB_EVT = 0;
 `endif
+// the OCRAM events tier: hps_io's offer on [374:333] and [376], sys_top's take on [382]
+`ifdef MISTER_OCRAM_EVT
+localparam TB_OEVT = 1;
+`else
+localparam TB_OEVT = 0;
+`endif
 `ifdef MISTER_LW_SECTOR_SLOT
 localparam TB_SEC = 1, TB_SLOT = `MISTER_LW_SECTOR_SLOT;
 `else
@@ -188,6 +195,17 @@ localparam TB_SEC = 0;
 localparam TB_XSEC = 1;
 `else
 localparam TB_XSEC = 0;
+`endif
+`ifdef MISTER_LW_WORDS
+localparam TB_WRD = 1;
+// the Template lists no role: the bench drives emu's role table and read words, read roles only
+genvar tw;
+for (tw = 0; tw < `MISTER_LW_WORDS; tw = tw + 1) begin : tbw
+	assign dut.emu.LW_WORDS_ROLE[32 * tw +: 32] = 32'h007F_0100 + tw;
+	assign dut.emu.LW_WORDS_RD[32 * tw +: 32] = 32'hC0DE_0000 + tw;
+end
+`else
+localparam TB_WRD = 0;
 `endif
 `ifdef MISTER_LW_OSD
 localparam TB_OSD = 1;
@@ -212,6 +230,7 @@ function [383:46] bus_driven;
 		m[131:46] = '1;
 		if (TB_PAD) m[375] = 1'b1;
 		if (TB_EVT) begin m[374:237] = '1; m[376] = 1'b1; end
+		if (TB_OEVT) begin m[374:333] = '1; m[376] = 1'b1; m[382] = 1'b1; end
 		if (TB_SEC || TB_XSEC) begin m[381:380] = 2'b11; m[166:132] = '1; m[377] = 1'b1; end
 		bus_driven = m[383:46];
 	end
@@ -444,9 +463,14 @@ initial begin
 	release dut.lw_sys_window.lines;
 `else
 `ifdef MISTER_OCRAM
-	$display("-- f2h_irq: the OCRAM EVT line only");
+	$display("-- f2h_irq: the OCRAM EVT line, and with the download tier its mark line");
 	check("f2h_irq[11] is the master's line", dut.interrupts.irq[11], dut.ocram_master.line);
-	check("f2h_irq[63:12] and f2h_irq[10:2]", {dut.interrupts.irq[63:12], dut.interrupts.irq[10:2]}, 62'd0);
+`ifdef MISTER_OCRAM_FIO
+	check("f2h_irq[12] is the master's mark line", dut.interrupts.irq[12], dut.ocram_master.mark_line);
+`else
+	check("f2h_irq[12] without the download tier", dut.interrupts.irq[12], 1'b0);
+`endif
+	check("f2h_irq[63:13] and f2h_irq[10:2]", {dut.interrupts.irq[63:13], dut.interrupts.irq[10:2]}, 60'd0);
 `else
 	$display("-- f2h_irq: no LW line");
 	check("f2h_irq[63:2]", {dut.interrupts.irq & IRQ_LW}, 64'd0);
@@ -552,7 +576,11 @@ initial begin
 	check("hps_io's commit mark present exactly when a SECTOR feeder is built", dut.lw_sys_window.pres_cmt,
 	      TB_SEC | TB_XSEC);
 	lw_read(21'h4000C, d);
-	check("COUNT: PAD, SECTOR, OSDBUF, EVT and LANE as built", d, TB_PAD + TB_SEC + TB_EVT + TB_OSD + TB_LANE);
+	check("COUNT: PAD, SECTOR, OSDBUF, EVT, LANE and WORDS as built", d,
+	      TB_PAD + TB_SEC + TB_EVT + TB_OSD + TB_LANE + TB_WRD);
+	lw_read(21'h41000, d); check("the WORDS block's count", d, TB_WRD ? `ifdef MISTER_LW_WORDS `MISTER_LW_WORDS `else 0 `endif
+	                                                                 : 32'hDEADBEEF);
+	lw_read(21'h41084, d); check("the WORDS block's role 1, its mirror", d, TB_WRD ? 32'hC0DE_0001 : 32'hDEADBEEF);
 	lw_read(21'h80000, d); check("the PAD block's first word", d, TB_PAD ? 32'd0 : 32'hDEADBEEF);
 	lw_read(21'h4301C, d); check("the EVT block's ID word", d, TB_EVT ? 32'h32545645 : 32'hDEADBEEF);
 	lw_read(21'h48014, d); check("the SECTOR block's ID word", d, TB_SEC ? 32'h33434553 : 32'hDEADBEEF);

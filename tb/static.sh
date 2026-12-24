@@ -6,8 +6,10 @@
 #                           tier sets of {PAD, EVT, SECTOR, LANE, OSD}, each with no upstream macro, with
 #                           MISTER_DEBUG_NOHDMI and with MISTER_DUAL_SDRAM; and MISTER_OCRAM alone, with
 #                           MISTER_OCRAM_DIAG, with MISTER_OCRAM_OSD, with both, and beside every LW tier (with
-#                           and without the OSD tier), each with no upstream macro and with MISTER_DEBUG_NOHDMI
-#                           (111 configurations)
+#                           and without the OSD tier), the SECTOR tier's two, and the download tier's three (alone,
+#                           with the OSD tier and DIAG, beside the SECTOR tier and the LW tiers but the lane),
+#                           the mount slots, the lean disc set, and the events/UIO/lane set, each with no upstream
+#                           macro and with MISTER_DEBUG_NOHDMI (129 configurations)
 #   tb/static.sh --nets FILE MACRO...
 #                           FILE gets one Verilog check call per LW net of that configuration, for tb/top_tb.sv
 # A floor net is a net sys_top.v declares in this configuration whose declaration the off configuration of the
@@ -28,14 +30,17 @@
 #   2. f2h_irq: bits 1:0 are upstream's; bits 10:8 are the 3-bit net lw_sys_window's lines output drives, line
 #      ordinal k at bit 7+k, declared with no value and assigned nowhere else; every other bit is a constant 0.
 #      Under MISTER_OCRAM, bit 11 is the net ocram_line in exactly those configurations and 0 otherwise,
-#      connected to hps_ocram_master.line, a register assigned only on posedge clk.
+#      connected to hps_ocram_master.line, a register assigned only on posedge clk; bit 12 likewise the net
+#      ocram_mline, connected to hps_ocram_master.mark_line, and the constant ocram_mline is a net in every OCRAM
+#      configuration (0 there without MISTER_OCRAM_FIO).
 #   3. Every floor configuration has floor nets to check; the off configuration has none.
-# Then, once, the crossing structure, on every framework-only file (hps_lw_*, lw_*, hps_ocram_*) and the
+# Then, once, the crossing structure, on every framework-only file (hps_lw_*, lw_*, hps_ocram_*, ocram_*) and the
 # floors' text of the stock files, with every tier:
 #   4. The cell registers (lws0_, lws1_, lwa0_, lwa1_, lwq_, lwsrc_, lwtg_) are named only in sys/lw_cdc.sv, and
 #      the synchroniser attribute is on its two-flop stages alone (SYNC_ALLOW lists no exception).
 #      lw_qstat is built only inside lw_xfer, whose capture enable comes from no lwsrc_ register and whose D is
-#      its hold register; an lw_arst input is hps_rst_n or a gp_out bit (31, 28, 27 or 26).
+#      its hold register; an lw_arst input is hps_rst_n, a gp_out bit (31, 28, 27 or 26) or, in ocram_xing alone,
+#      ~gp_out25, whose lw_arst alone drives the DIAG freeze (frz) there.
 #   5. The D of every lw_sync is a plain reference (names, selects, a concatenation of them) to registers of the
 #      same module, clocked there and not on the destination clock, named *_lwx (GRAY 0) or *_lwgray (GRAY 1),
 #      each declared with a preserve attribute (in lw_cdc.sv, also a cell's own toggles, and lw_arst's chain,
@@ -47,11 +52,18 @@
 #      clock (input and inout clocks from PORTDOM) other than through a cell's output, beside the listed reads
 #      (XREAD_ALLOW) and the presence bits' nets (PRESENCE, each a constant select of its port), each of which must
 #      still exist; and no register is assigned on two clocks.
+#      hps_ocram_rx's pieces: ocram_xing holds every cell of the consumer and is its one module on two clocks; every
+#      other module of hps_ocram_rx.sv and sys/ocram_{ring_rd,bind,mnt_wr,osd_wr,blk_req}.sv is on one clock, with
+#      no cell, its pieces on its clock; hps_ocram_rx holds no clocked block, and each input of each piece it
+#      connects reads only nets of that piece's clock (ports of it, outputs of pieces on it, ocram_xing's outputs of
+#      that side, constants), and no net is driven on two clocks.
 # Then, once, the directory's lines, in sys/lw_sys_window.sv with every tier:
 #   8. Every entry is one ent() call whose kind and LINE word are the localparams <B>_KIND and <B>_LINE of one
-#      block B, each localparam in one call. The LINE words name each non-zero ordinal once, a framework kind's
-#      ordinal (kind below 0x8000) in 1-15 and a private kind's in 16-31. line_d is one OR of terms
-#      {3{<b>_lvl & line_en[e_<b>]}} & line_bit(<B>_LINE), one per non-zero ordinal, and line_bit(k) is bit k-1;
+#      block B, each localparam in one call; WORDS (kind 6, NOLINE), which never signals, alone has no <B>_LINE: its
+#      one call passes 0 for CAUSE, LINE, CAUSE_BITS and the kind word, and nothing names a level of it. The LINE
+#      words name each non-zero ordinal once, a framework kind's ordinal (kind below 0x8000) in 1-15 and a private
+#      kind's in 16-31. line_d is one OR of terms {3{<b>_lvl & line_en[e_<b>]}} & line_bit(<B>_LINE), one per
+#      non-zero ordinal, and line_bit(k) is bit k-1;
 #      PENDING's terms put the same <b>_lvl on its entry's bit e_<b>. The lines and the host enable are registers:
 #      lines is line_q alone, line_q is assigned once, on posedge clk, as {3{en_q}} & line_d, and held is
 #      en_q alone, a register assigned only on posedge clk.
@@ -64,16 +76,20 @@
 #      rule or step id, a section sign) and no IPv4 address. Its drain rules end on a level a drain brings to 0:
 #      the lane's on RSTAT's replies field, never on RSTAT whole (its reply_drops field is never cleared). Its
 #      enable-fall contract promises no queued frame, committed or not: only a frame already playing completes.
-# Then, once, the constraints, sys/lw_bridge.sdc against the LW modules with every tier and LW_DIAG=1:
+# Then, once, the constraints, sys/lw_bridge.sdc against the LW modules with every tier and MISTER_LW_DIAG:
 #  10. Every set_net_delay and set_max_skew carries -from and -to, each a collection the file builds; every
 #      get_keepers or get_registers name pattern (the Gray loop's expanded per bus, its sources get_registers:
 #      17.0.2 ignores the keeper form there) matches a register of an LW module, as a keeper name <hierarchy>|<register>; the collection lw_x is exactly the registers that feed an lw_sync, and
 #      lw_s0, lw_a, lw_q and lw_src exactly the cells' first stages, asynchronous chain, bundle captures and
 #      hold registers. It prints the source bits into first stages and the bundle bits, per block at its
 #      default parameters (one instance each, every generate branch), for the post-fit pair count to compare.
-# Then, once, the OCRAM floor's addresses, in hps_ocram_master.sv with both OCRAM macros:
-#  11. Every araddr and awaddr is one assignment of {16'hFFFF, off_q}; off_q's one source is t_off; every t_off
-#      assignment is a control localparam (all below 0x100) or evt_off, whose one assignment is
+# Then, once, the OCRAM floor's addresses, in hps_ocram_master.sv and its layers (ocram_axi.sv, ocram_arb.sv,
+# ocram_evt_wr.sv) with both OCRAM macros:
+#  11. Every araddr and awaddr is one assignment of {16'hFFFF, off_q} (ocram_axi; {16'h0000, off_q} with MISTER_DE25,
+#      the DE25's base, the offset checks below run on that text too); off_q's one source is t_off,
+#      which ocram_arb assigns only from its ports' offsets; every port offset the master connects is a control
+#      localparam (all below 0x100, every declaration of one the same value), hj_off(hj_k) or poll_off (each a control
+#      localparam), a consumer's offset, or the writer's off, which is C_IDX3 or evt_off, whose one assignment is
 #      EVT_BASE + ((evt_index & (EVT_WORDS - 1)) << 2); EVT_BASE + 4*EVT_WORDS is below 0xF000. A new address
 #      form fails the check.
 # Needs Icarus Verilog (for its preprocessor) and python3.
@@ -104,9 +120,41 @@ OCRAM_TIERS = [('ocram', ['MISTER_OCRAM']),
                                     [d for _, d in TIER_MACROS]),
                # the SECTOR tier needs MISTER_LW (its HPS_BUS bits) and excludes the LW SECTOR block and DIAG
                ('ocram-sec-lw', ['MISTER_OCRAM', 'MISTER_OCRAM_SECTOR_SLOT=1', 'MISTER_LW']),
-               ('ocram-osd-sec-lw-pad', ['MISTER_OCRAM', 'MISTER_OCRAM_OSD', 'MISTER_OCRAM_SECTOR_SLOT=2',
-                                         'MISTER_OCRAM_SECTOR_FRAME=588', 'MISTER_OCRAM_BLKSZ=3', 'MISTER_LW',
-                                         'MISTER_LW_PAD', 'MISTER_LW_EVT', 'MISTER_LW_OSD', 'MISTER_DISABLE_SPI_PAD'])]
+               # with the three removals: the Template's hps_io has VDNUM 3, its slots 0 and 1 unused
+               ('ocram-osd-sec-lw-spioff', ['MISTER_OCRAM', 'MISTER_OCRAM_OSD', 'MISTER_OCRAM_SECTOR_SLOT=2',
+                                            'MISTER_OCRAM_SECTOR_FRAME=588', 'MISTER_OCRAM_BLKSZ=3', 'MISTER_LW',
+                                            'MISTER_LW_PAD', 'MISTER_LW_EVT', 'MISTER_LW_OSD', 'MISTER_DISABLE_SPI_PAD',
+                                            'MISTER_DISABLE_SPI_OSD', 'MISTER_DISABLE_SPI_BLK',
+                                            'MISTER_DISABLE_SPI_BLK_UNUSED=3']),
+               # the download tier: alone, with the OSD tier and DIAG, beside the SECTOR tier and every LW tier but
+               # the lane (the lane and the download player cannot share the link)
+               ('ocram-fio', ['MISTER_OCRAM', 'MISTER_OCRAM_FIO']),
+               ('ocram-osd-fio-diag', ['MISTER_OCRAM', 'MISTER_OCRAM_OSD', 'MISTER_OCRAM_FIO', 'MISTER_OCRAM_DIAG']),
+               ('ocram-osd-sec-fio-lw', ['MISTER_OCRAM', 'MISTER_OCRAM_OSD', 'MISTER_OCRAM_SECTOR_SLOT=2',
+                                         'MISTER_OCRAM_FIO', 'MISTER_OCRAM_FIO_GAP=7', 'MISTER_LW', 'MISTER_LW_PAD',
+                                         'MISTER_LW_EVT', 'MISTER_LW_OSD']),
+               # the mount slots beside the SECTOR tier: both, and one beside the download tier
+               ('ocram-osd-sec-mnt-lw', ['MISTER_OCRAM', 'MISTER_OCRAM_OSD', 'MISTER_OCRAM_SECTOR_SLOT=1',
+                                         'MISTER_OCRAM_MOUNT0_SLOT=2', 'MISTER_OCRAM_MOUNT1_SLOT=3',
+                                         'MISTER_OCRAM_MOUNT_FRAME=256', 'MISTER_OCRAM_BLKSZ=3', 'MISTER_LW',
+                                         'MISTER_LW_PAD', 'MISTER_LW_EVT', 'MISTER_LW_OSD']),
+               ('ocram-sec-mnt1-fio-lw', ['MISTER_OCRAM', 'MISTER_OCRAM_SECTOR_SLOT=2', 'MISTER_OCRAM_MOUNT1_SLOT=4',
+                                          'MISTER_OCRAM_FIO', 'MISTER_LW']),
+               # the lean disc profile's set, its slots permuted (the core's: SECTOR 1, mount 2 and 3): the
+               # Template's hps_io has VDNUM = the SECTOR slot + 1, so the SECTOR slot is the highest, slot 0 unused
+               ('ocram-lean-disc', ['MISTER_LW', 'MISTER_LW_PAD', 'MISTER_OCRAM', 'MISTER_OCRAM_OSD',
+                                   'MISTER_OCRAM_SECTOR_SLOT=3', 'MISTER_OCRAM_SECTOR_FRAME=588',
+                                   'MISTER_OCRAM_SECTOR_GAP=2', 'MISTER_OCRAM_BLKSZ=3', 'MISTER_OCRAM_MOUNT0_SLOT=1',
+                                   'MISTER_OCRAM_MOUNT1_SLOT=2', 'MISTER_OCRAM_MOUNT_FRAME=256', 'MISTER_OCRAM_FIO',
+                                   'MISTER_DISABLE_SPI_PAD', 'MISTER_DISABLE_SPI_OSD', 'MISTER_DISABLE_SPI_BLK',
+                                   'MISTER_DISABLE_SPI_BLK_UNUSED=1']),
+               # the events tier, the UIO player and the capture lane through sys_top: its EVT take and lane nets
+               ('ocram-evt-uio-lane-lw', ['MISTER_OCRAM', 'MISTER_OCRAM_OSD', 'MISTER_OCRAM_SECTOR_SLOT=2',
+                                         'MISTER_OCRAM_FIO', 'MISTER_OCRAM_UIO', 'MISTER_OCRAM_LANE',
+                                         'MISTER_OCRAM_EVT', 'MISTER_LW', 'MISTER_LW_PAD']),
+               # the WORDS block beside the download tier: its role ports at emu and its fence into the player
+               ('ocram-fio-words-lw', ['MISTER_OCRAM', 'MISTER_OCRAM_FIO', 'MISTER_LW', 'MISTER_LW_PAD',
+                                       'MISTER_LW_EVT', 'MISTER_LW_WORDS=3'])]
 OCRAM_VARIANTS = [('', []), ('.nohdmi', ['MISTER_DEBUG_NOHDMI'])]
 CONFIGS += [(t + v, td + vd) for t, td in OCRAM_TIERS for v, vd in OCRAM_VARIANTS]
 # f2h_irq bits -> the lw_sys_window output that must drive them, its bit k-1 being line ordinal k at bit 7+k
@@ -114,11 +162,13 @@ LINES_LO, LINES_W, LINES_PORT = 8, 3, 'lines'
 # gp_in bit -> (the net, the instance and its output that must drive it); the rest of gp_in[27:21] is 0
 GPI = {25: ('lw_present', 'hps_lw_bridge', 'present'), 24: ('lw_idle', 'hps_lw_bridge', 'idle'),
        22: ('lw_held', 'lw_sys_window', 'held')}
-# the EVT ring's line: framework ordinal 4 -> f2h_irq[7 + 4], the master's line output
-OCRAM_LINE, OCRAM_LINE_PORT = 11, 'line'
+# the master's lines: framework ordinal k -> f2h_irq[7 + k], {bit: (net, the master's output, the macro that builds
+# it)}; the EVT ring's line is ordinal 4, the download ring's mark line ordinal 5
+OCRAM_LINES = {11: ('ocram_line', 'line', None), 12: ('ocram_mline', 'mark_line', 'MISTER_OCRAM_FIO')}
 OCMACS = ['MISTER_OCRAM', 'MISTER_OCRAM_DIAG', 'MISTER_OCRAM_OSD']
-# the SECTOR tier's text (its REQUEST writer is the EVT writer of a build without DIAG)
-OCMACS_SEC = ['MISTER_OCRAM', 'MISTER_OCRAM_OSD', 'MISTER_OCRAM_SECTOR_SLOT=1']
+# the SECTOR tier's text (its record writer is the EVT writer of a build without DIAG), with both mount slots
+OCMACS_SEC = ['MISTER_OCRAM', 'MISTER_OCRAM_OSD', 'MISTER_OCRAM_SECTOR_SLOT=1', 'MISTER_OCRAM_MOUNT0_SLOT=2',
+              'MISTER_OCRAM_MOUNT1_SLOT=3']
 
 if args[:1] == ['--configs']:
     for n, d in CONFIGS:
@@ -420,12 +470,13 @@ for name, defs in CONFIGS:
                      D.get(t[0], (0, 0, 0))[2] is None and not any(s[:2] == ['assign', t[0]] for s in statements(top))
                 check(ok, '%s: f2h_irq[%d] is bit %d of %s, not bit %d of a %d-bit net driven by lw_sys_window.%s alone'
                       % (name, b, k, ' '.join(t), b - LINES_LO, LINES_W, LINES_PORT))
-            elif b == OCRAM_LINE and ocram:
-                ok = t == ['ocram_line'] and k == 0 and conno.get(OCRAM_LINE_PORT) == t and \
+            elif b in OCRAM_LINES and ocram:
+                net, port, mac = OCRAM_LINES[b]
+                ok = t == [net] and k == 0 and conno.get(port) == t and \
                      W.get(t[0]) == 1 and D.get(t[0], (0, 0, 0))[2] is None and \
                      not any(s[:2] == ['assign', t[0]] for s in statements(top))
                 check(ok, '%s: f2h_irq[%d] is %s, not the net driven by hps_ocram_master.%s alone'
-                      % (name, b, ' '.join(t), OCRAM_LINE_PORT))
+                      % (name, b, ' '.join(t), port))
             else:
                 check(len(t) == 1 and lit_value(t[0]) == 0, '%s: f2h_irq[%d] is %s, not 0' % (name, b, ' '.join(t)))
     check(bool(nets) == (lw or ocram), '%s: %d floor nets for arm E' % (name, len(nets)))
@@ -435,7 +486,8 @@ for name, defs in CONFIGS:
 
 # ---- The crossing structure: every crossing register in sys/lw_cdc.sv's cells, every source named ----
 LWALL = ['MISTER_LW', 'MISTER_LW_PAD', 'MISTER_LW_EVT', 'MISTER_LW_SECTOR_SLOT=1', 'MISTER_LW_LANE', 'MISTER_LW_OSD',
-         'LW_DIAG=1', 'MISTER_OCRAM', 'MISTER_OCRAM_DIAG', 'MISTER_OCRAM_OSD', 'MISTER_OCRAM_SECTOR_SLOT=1']
+         'MISTER_LW_DIAG', 'MISTER_OCRAM', 'MISTER_OCRAM_DIAG', 'MISTER_OCRAM_OSD', 'MISTER_OCRAM_SECTOR_SLOT=1',
+         'MISTER_OCRAM_FIO', 'MISTER_LW_WORDS=2']
 CDC = 'sys/lw_cdc.sv'
 CELLREG = ('lws0_', 'lws1_', 'lwa0_', 'lwa1_', 'lwq_', 'lwsrc_', 'lwtg_')
 CELLSYNC = {'lws0_q', 'lws1_q', 'lwa0_q', 'lwa1_q'}
@@ -455,9 +507,14 @@ PORTDOM = {'lw_sector': ('clk_sys', 'c_reset c_req c_lba hps_ack c_commit c_wide
            'lw_evt': ('clk_sys', 'st ev lvl'),
            'lw_lane': ('clk_sys', 'l_busy l_wait l_dout'),
            'lw_osd': ('clk_sys', 'sel view'),
-           'hps_ocram_rx': ('clk_sys', 'sel view x_reset x_hps_ack x_req x_lba x_commit x_wide'),
+           # lw_words' role descriptors are the core's constants, read on clk; its read words are on clk_sys
+           'lw_words': ('clk_sys', 'rd'),
+           'hps_ocram_rx': ('clk_sys', 'sel view x_reset x_hps_ack x_req x_lba x_commit x_wide l_busy l_wait l_dout '
+                                       'xm_hps_ack xm_rd xm_wr xm_lba xm_cnt w_tick'),
+           'ocram_xing': ('clk_sys', 'o_go o_rest f_go f_code f_dat f_rest p_go p_dat p_rest rc_go rc_d mrc_go mrc_d '
+                                     'q_rest x_en xm_en x_wide'),
            'lw_sys_window': ('clk_sys', 'lane_busy lane_wait lane_dout osd_sel osd_view hps_lw io_wide xsec_en '
-                                        'xsec_ack xsec_wr xsec_dat xsec_adr')}
+                                        'xsec_ack xsec_wr xsec_dat xsec_adr xmnt_en xmnt_ack words_rd')}
 # The presence bits, read on the window's clk as constants: each core-side piece ties its bit to 1, and an absent
 # piece leaves it to the pull-down. Only these nets, each assigned exactly this select, are exempt; every other bit
 # of hps_lw is on clk_sys and crosses through a cell.
@@ -703,8 +760,8 @@ def domains(M):
     for mod, _, _, con in M['insts']:
         outs = {'lw_sync': [('q', 'clk')], 'lw_xfer': [('d_q', 'd_clk'), ('d_v', 'd_clk'), ('s_busy', 's_clk')],
                 'lw_arst': [('q', 'clk')],
-                'lw_fence': [('hen_s', 'clk_sys'), ('open', 'clk'), ('owned', 'clk'), ('idle', 'clk'),
-                             ('lvl', 'clk'), ('fall', 'clk')]}.get(mod, [])
+                'lw_fence': [('hen_s', 'clk_sys'), ('hgo_s', 'clk_sys'), ('open', 'clk'), ('owned', 'clk'),
+                             ('idle', 'clk'), ('lvl', 'clk'), ('fall', 'clk')]}.get(mod, [])
         for o, c in outs:
             for nm in lhs_names(con.get(o, []))[0]: cell[nm] = ''.join(con.get(c, []))
     clocks = {c for c, _ in M['blocks']}
@@ -742,7 +799,7 @@ def plain_ref(ts):
 
 print('-- crossing structure: the cells hold every crossing register, and every source has its name')
 lwfiles = sorted('sys/' + x for x in os.listdir('sys')
-                 if re.match(r'(hps_lw_|lw_|hps_ocram_)\w*\.s?v$', x))
+                 if re.match(r'(hps_lw_|lw_|hps_ocram_|ocram_)\w*\.s?v$', x))
 stock = ['sys/sys_top.v', 'sys/hps_io.sv', 'sys/osd.v', 'sys/sysmem.sv']
 check(CDC in lwfiles, '%s: no such file' % CDC)
 # rule 1: cell register names and the synchroniser attribute
@@ -791,9 +848,10 @@ for n, M in sorted(mods.items()):
         if mod == 'lw_qstat':
             check(n == 'lw_xfer', '%s: lw_qstat outside lw_xfer' % where)
         if mod == 'lw_arst':
-            check(re.fullmatch(r'(?:hps_rst_n|gp_out \[ (?:31|28|27|26) \])', ' '.join(con.get('rst_n', []))) is not None,
-                  '%s: rst_n is %s, not hps_rst_n or gp_out[31], [28], [27] or [26]'
-                  % (where, ' '.join(con.get('rst_n', []))))
+            rx_ = r'(?:hps_rst_n|gp_out \[ (?:31|28|27|26) \]%s)' % ('|~ gp_out25' if n == 'ocram_xing' else '')
+            check(re.fullmatch(rx_, ' '.join(con.get('rst_n', []))) is not None,
+                  '%s: rst_n is %s, not hps_rst_n, gp_out[31], [28], [27] or [26]%s'
+                  % (where, ' '.join(con.get('rst_n', [])), ', or ~gp_out25' if n == 'ocram_xing' else ''))
         if mod == 'lw_xfer':
             c = ''.join(con.get('s_clk', []))
             src = {s for x in ('s_go', 's_d') for m in idents(con.get(x, [])) for s in sources(M, reg, cell, port, m)}
@@ -871,10 +929,88 @@ for n, nets in sorted(PRESENCE.items()):
     for net, sel in sorted(nets.items()):
         got = mods[n]['combrhs'].get(net) if n in mods and len(mods[n]['comb'].get(net, [])) == 1 else None
         check(got == sel, '%s: the presence net %s is %s, not %s' % (n, net, got or 'gone', sel))
+# the consumer's split: ocram_xing holds every cell of hps_ocram_rx and is its one module on two clocks; each other
+# module is on one clock, and hps_ocram_rx, which holds no logic, connects each input of each piece to a net of the
+# piece's own clock (a port of that clock, an output of a piece on it, an ocram_xing output of that side, a constant)
+RXFILES = {'sys/hps_ocram_rx.sv'} | {'sys/ocram_%s.sv' % x for x in ('xing', 'ring_rd', 'bind', 'mnt_wr', 'osd_wr',
+                                                                     'blk_req')}
+XCELL = {'lw_sync', 'lw_xfer', 'lw_fence', 'lw_arst', 'lw_qstat'}
+RXMODS = sorted(n for n, M in mods.items() if M['file'] in RXFILES)
+check(set(f for f in RXFILES if os.path.exists(f)) == RXFILES and 'ocram_xing' in RXMODS and 'hps_ocram_rx' in RXMODS,
+      'hps_ocram_rx: its pieces are not all there: %s' % ' '.join(RXMODS))
+# the clk_sys side of ocram_xing's ports (inputs from PORTDOM) and of hps_ocram_rx's outputs
+XSYS = set(PORTDOM['ocram_xing'][1].split()) | set('hen_s frz bind_s w_d w_wr w_k o_v o_head s_v s_head f_v f_head '
+                                                    'rc_busy mrc_busy'.split())
+RXSYS_OUT = set('we addr dbyte x_en x_ack x_wr x_dat x_adr xm_en xm_ack l_own l_hold l_sel l_strobe l_din'.split())
+def one_clock(n):
+    cs = {c for c, _ in mods[n]['blocks']}
+    return cs.pop() if len(cs) == 1 else None
+for n in RXMODS:
+    M = mods[n]
+    cs = {c for c, _ in M['blocks']}
+    cells = sorted(i_ for m_, i_, _, _ in M['insts'] if m_ in XCELL)
+    if n == 'ocram_xing':
+        check(cs == {'clk', 'clk_sys'} and 'clk' in M['ports'] and 'clk_sys' in M['ports'],
+              'ocram_xing: its blocks are on %s, not clk and clk_sys' % ' '.join(sorted(cs)))
+        check(sorted(m_ for m_, _, _, _ in M['insts'] if m_ in XCELL).count('lw_fence') == 1,
+              'ocram_xing: not one lw_fence')
+        # 3.1.17: the DIAG freeze is the q of the one lw_arst on ~gp_out25, on clk_sys; nothing else drives frz
+        fa = [(i_, con) for m_, i_, _, con in M['insts'] if m_ == 'lw_arst']
+        check(len(fa) == 1 and ' '.join(fa[0][1].get('rst_n', [])) == '~ gp_out25' and
+              fa[0][1].get('q') == ['frz'] and fa[0][1].get('clk') == ['clk_sys'],
+              'ocram_xing: the DIAG freeze is not one lw_arst on ~gp_out25, clk_sys, q frz')
+        xt = ' '.join(toks2(pp('sys/ocram_xing.sv', LWALL)))
+        check(not re.search(r'\bfrz\b(?: \[[^]]*\])? (?:<=|=)', xt) and 'frz_lwx' not in xt and
+              'gp_out25' in xt and len(re.findall(r'\bgp_out25\b', xt)) == 2,
+              'ocram_xing: frz assigned, a frz_lwx register, or gp_out25 read beside its lw_arst')
+        continue
+    check(not cells, '%s: crossing cells outside ocram_xing: %s' % (n, ' '.join(cells)))
+    if n == 'hps_ocram_rx':
+        check(not cs, 'hps_ocram_rx: a clocked block of its own on %s' % ' '.join(sorted(cs)))
+        continue
+    check(len(cs) == 1 and cs <= set(M['ports']), '%s: on clocks %s, not one clock port' % (n, ' '.join(sorted(cs))))
+    for m_, i_, _, con in M['insts']:
+        if m_ in mods and mods[m_]['file'] in RXFILES:
+            c_ = one_clock(m_)
+            check(c_ is not None and con.get(c_) == [one_clock(n)],
+                  '%s: %s %s is clocked by %s, not by %s' % (n, m_, i_, ' '.join(con.get(c_ or '', [])), one_clock(n)))
+W_ = mods.get('hps_ocram_rx')
+if W_ is not None:
+    wsys = set(PORTDOM['hps_ocram_rx'][1].split()) | RXSYS_OUT
+    dom = {p_: ('clk_sys' if p_ in wsys else 'clk') for p_ in W_['ports'] if p_ not in ('clk', 'clk_sys')}
+    drv, pins = {}, []
+    for m_, i_, _, con in W_['insts']:
+        if m_ not in mods: continue
+        if m_ == 'ocram_xing':
+            pd = lambda p_: 'clk_sys' if p_ in XSYS else 'clk'
+            check(con.get('clk') == ['clk'] and con.get('clk_sys') == ['clk_sys'],
+                  'hps_ocram_rx: ocram_xing %s is not on clk and clk_sys' % i_)
+        else:
+            c_ = one_clock(m_)
+            cn = con.get(c_ or '', [])
+            check(cn in (['clk'], ['clk_sys']), 'hps_ocram_rx: %s %s is clocked by %s' % (m_, i_, ' '.join(cn)))
+            pd = (lambda d_: (lambda p_: d_))(cn[0] if cn else None)
+        for p_, ts in con.items():
+            if p_ in ('clk', 'clk_sys') or p_ == one_clock(m_): continue
+            d_ = pd(p_)
+            if mods[m_]['ports'].get(p_) == 'output':
+                for nm in lhs_names(ts)[0]: drv.setdefault(nm, set()).add((d_, '%s.%s' % (i_, p_)))
+            else:
+                pins.append((i_, p_, d_, idents(ts)))
+    for nm, ds in sorted(drv.items()):
+        check(len({d for d, _ in ds}) == 1 and (nm not in dom or dom[nm] == next(iter(ds))[0]),
+              'hps_ocram_rx: %s is driven on %s (%s) and is a port on %s' %
+              (nm, ' '.join(sorted({d for d, _ in ds})), ' '.join(sorted(w for _, w in ds)), dom.get(nm, '-')))
+    for i_, p_, d_, ns in pins:
+        for nm in ns:
+            if nm in W_['consts'] or nm in W_['mems']: continue
+            got = {d for d, _ in drv[nm]} if nm in drv else ({dom[nm]} if nm in dom else
+                  (set() if nm in W_['comb'] and not W_['comb'][nm] else {'?'}))
+            check(got <= {d_}, 'hps_ocram_rx: %s.%s on %s reads %s on %s' % (i_, p_, d_, nm, ' '.join(sorted(got))))
 print('crossing structure: %d lw_sync instances, %d source registers, %d enable links, %d listed reads across '
       'clocks' % (nsync, nsrc, nfence, len(seen_allow)))
 check(nfence == 4, 'enable links: %d lw_fence instances, not one each in lw_sector, lw_osd, lw_lane and '
-      'hps_ocram_rx' % nfence)
+      'ocram_xing' % nfence)
 
 # ---- The firewall's two GPI outputs: present is the constant 1, idle a clk register ----
 print('-- hps_lw_bridge: present is the constant 1 and idle the register idle_q')
@@ -897,8 +1033,8 @@ idq = [clk for clk, out in RB['blocks'] if any('idle_q' in lhs_names(lhs)[0] for
 check('idle_q' in RB['regs'] and idq == ['clk'] and 'idle_q' not in RB['comb'],
       'lw_axi_regbus: idle_q is not a register assigned only on posedge clk (blocks on %s)' % idq)
 
-# ---- The OCRAM floor's two top-level outputs: present is the constant 1, line a clk register ----
-print('-- hps_ocram_master: present is the constant 1 and line a clk register')
+# ---- The OCRAM floor's top-level outputs: present is the constant 1, line and mark_line clk registers ----
+print('-- hps_ocram_master: present is the constant 1, line and mark_line clk registers')
 OMTOK = module(tokens(pp('sys/hps_ocram_master.sv', OCMACS)), 'hps_ocram_master')
 OM = modules_of('sys/hps_ocram_master.sv', OCMACS)['hps_ocram_master']
 check(ports(OMTOK).get('present', '').split()[:2] == ['output', 'wire'],
@@ -907,63 +1043,146 @@ check(assigns(OMTOK, 'present') == [["1'b1"]], 'hps_ocram_master: present is %s,
       % assigns(OMTOK, 'present'))
 check(not any('present' in idents(sum(con.values(), [])) for _, _, _, con in OM['insts']),
       'hps_ocram_master: present is connected to an instance')
-check(ports(OMTOK).get('line', '') == 'output reg line', 'hps_ocram_master: line is not an output reg')
-check(assigns(OMTOK, 'line') == [], 'hps_ocram_master: line has a continuous assignment')
-lq = [clk for clk, out in OM['blocks'] for lhs, _, _, _ in out if lhs_names(lhs)[0] == ['line']]
-check(lq == ['clk'] and 'line' not in OM['comb'],
-      'hps_ocram_master: line is not a register assigned once on posedge clk (blocks on %s)' % lq)
+for _, ln, _ in sorted(OCRAM_LINES.values()):
+    check(ports(OMTOK).get(ln, '') == 'output reg ' + ln, 'hps_ocram_master: %s is not an output reg' % ln)
+    check(assigns(OMTOK, ln) == [], 'hps_ocram_master: %s has a continuous assignment' % ln)
+    lq = [clk for clk, out in OM['blocks'] for lhs, _, _, _ in out if lhs_names(lhs)[0] == [ln]]
+    check(lq == ['clk'] and ln not in OM['comb'],
+          'hps_ocram_master: %s is not a register assigned once on posedge clk (blocks on %s)' % (ln, lq))
 
 # ---- hps_ocram_*: every address is {16'hFFFF, off}; off a control localparam, an EVT word or a consumer's
 # ---- ring word from a localparam base and a masked index ----
-print('-- hps_ocram_master.sv and hps_ocram_rx.sv: the constant upper address half, every offset bounded')
-OTXT = ' '.join(tokens(pp('sys/hps_ocram_master.sv', OCMACS)))
-OSTXT = ' '.join(tokens(pp('sys/hps_ocram_master.sv', OCMACS_SEC)))
-ODTXT = ' '.join(tokens(pp('sys/hps_ocram_rx.sv', OCMACS_SEC)))
+print('-- hps_ocram_master.sv, its layers and hps_ocram_rx.sv: the constant upper address half, every offset bounded')
+OCFILES = ['sys/hps_ocram_master.sv', 'sys/ocram_axi.sv', 'sys/ocram_arb.sv', 'sys/ocram_evt_wr.sv']
+OTXT = ' '.join(' '.join(tokens(pp(f_, OCMACS))) for f_ in OCFILES)
+OSTXT = ' '.join(' '.join(tokens(pp(f_, OCMACS_SEC))) for f_ in OCFILES)
+RXTFILES = ['sys/hps_ocram_rx.sv', 'sys/ocram_ring_rd.sv', 'sys/ocram_xing.sv', 'sys/ocram_bind.sv',
+            'sys/ocram_mnt_wr.sv', 'sys/ocram_osd_wr.sv', 'sys/ocram_blk_req.sv']
+ODTXT = ' '.join(' '.join(tokens(pp(f_, OCMACS_SEC))) for f_ in RXTFILES)
 ALLT = OTXT + ' ' + OSTXT + ' ' + ODTXT
-CTRL = {'H_HELLO': 0x00, 'H_BIND': 0x04, 'H_LINE': 0x08, 'H_SECTOR': 0x0c, 'H_IDX2': 0x18, 'H_IDX3': 0x1c,
-        'H_IDX4': 0x20, 'C_HELLO': 0x80, 'C_VERSION': 0x84, 'C_CAPS': 0x88, 'C_STATE': 0x8c, 'C_IDX2': 0x98,
-        'C_IDX3': 0x9c, 'C_IDX4': 0xa0, 'C_BIND': 0xa4, 'C_RING2': 0xb8, 'C_RING3': 0xbc,
-        'C_RING4': 0xc0, 'C_K0': 0xd0, 'C_K1': 0xd4, 'C_K2': 0xd8, 'C_K4': 0xe0, 'C_K5': 0xe4, 'C_K8': 0xf0}
+CTRL = {'H_HELLO': 0x00, 'H_BIND': 0x04, 'H_LINE': 0x08, 'H_SECTOR': 0x0c, 'H_IDX0': 0x10, 'H_IDX1': 0x14,
+        'H_IDX2': 0x18, 'H_IDX3': 0x1c, 'H_IDX4': 0x20, 'H_MARK1': 0x34, 'C_HELLO': 0x80, 'C_VERSION': 0x84,
+        'C_CAPS': 0x88, 'C_STATE': 0x8c, 'C_IDX0': 0x90, 'C_IDX1': 0x94, 'C_IDX2': 0x98, 'C_IDX3': 0x9c,
+        'C_IDX4': 0xa0, 'C_BIND': 0xa4, 'C_RING0': 0xb0, 'C_RING1': 0xb4, 'C_RING2': 0xb8, 'C_RING3': 0xbc,
+        'C_RING4': 0xc0, 'C_K0': 0xd0, 'C_K1': 0xd4, 'C_K2': 0xd8, 'C_K4': 0xe0, 'C_K5': 0xe4, 'C_K8': 0xf0,
+        'C_K9': 0xf4, 'C_K10': 0xf8, 'C_K11': 0xfc}
 LITS = dict(re.findall(r"localparam \[ 15 : 0 \] (\w+) = 16'h([0-9A-Fa-f]+) ;", ALLT))
 for n_, v_ in sorted(CTRL.items()):
-    check(int(LITS.get(n_, '-1'), 16) == v_ and v_ < 0x100,
-          'hps_ocram_*: %s is not 16''h%02X below 0x100' % (n_, v_))
+    vs_ = set(int(x, 16) for x in re.findall(r"localparam \[ 15 : 0 \] %s = 16'h([0-9A-Fa-f]+) ;" % n_, ALLT))
+    check(vs_ == {v_} and v_ < 0x100, 'hps_ocram_*: %s is not 16''h%02X below 0x100 in every declaration' % (n_, v_))
 for b_, w_, bv, wv in (('EVT_BASE', 'EVT_WORDS', 0x4000, 2048), ('TS_BASE', 'TS_WORDS', 0x7000, 8192),
-                       ('OSD_BASE', 'OSD_WORDS', 0x2000, 2048), ('SEC_BASE', 'SEC_WORDS', 0x7000, 8192)):
-    M_ = re.search(r"localparam \[ 15 : 0 \] %s = 16'd(\d+) ;" % w_, ALLT)
-    ew = int(M_.group(1)) if M_ else -1
-    check(int(LITS.get(b_, '-1'), 16) == bv and ew == wv,
+                       ('OSD_BASE', 'OSD_WORDS', 0x2000, 2048), ('SEC_BASE', 'SEC_WORDS', 0x7000, 8192),
+                       ('MNT_BASE', 'MNT_WORDS', 0x6000, 1024)):
+    ews_ = set(int(x) for x in re.findall(r"localparam \[ 15 : 0 \] %s = 16'd(\d+) ;" % w_, ALLT))
+    bvs_ = set(int(x, 16) for x in re.findall(r"localparam \[ 15 : 0 \] %s = 16'h([0-9A-Fa-f]+) ;" % b_, ALLT))
+    ew = ews_.pop() if len(ews_) == 1 else -1
+    check(bvs_ == {bv} and ew == wv,
           'hps_ocram_*: %s/%s are not 16''h%04X/%d' % (b_, w_, bv, wv))
     check(ew > 0 and bv + 4 * ew <= 0xF000,
           'hps_ocram_*: %s + 4*%s (%s) is not below 0xF000' % (b_, w_, bv + 4 * ew if ew > 0 else '?'))
-for OT_, OWHO in ((OTXT, 'DIAG'), (OSTXT, 'SECTOR')):
+# the download ring: 2^FIO_RING words at 0x1000, or 8,192 at 0x7000, the geometry guard holding FIO_RING to 2-10 or
+# 13: 0x1000 + 4 * 1024 and 0x7000 + 4 * 8192 are each at most 0xF000
+check(re.search(r"localparam \[ 15 : 0 \] FIO_BASE = \( FIO_RING = = 32'd13 \) \? 16'h7000 : 16'h1000 ;", ODTXT) and
+      re.search(r"localparam \[ 15 : 0 \] FIO_WORDS = 16'd1 < < FIO_RING \[ 3 : 0 \] ;", ODTXT) and
+      re.search(r"FIO_RING > = 2 & & FIO_RING < = 10 \) \| \| FIO_RING = = 13 \) \) \) begin : g_fio_geometry",
+                ODTXT),
+      'hps_ocram_rx: FIO_BASE/FIO_WORDS are not 0x1000 or 0x7000 and 2^FIO_RING under the 2-10-or-13 guard')
+# 3.1.15: a mount block's words, (cnt + 1) << (BLKSZ + 5) at 19 bits, written once in each of ring_rd (mwn), rx
+# (mwn) and blk_req (mwords) with a 6-bit count, and MW_0 the same shift of 1
+print('-- hps_ocram_rx: the block-word formulas, W_TAB and AV_MASK by ring id, the master\'s ring descriptors')
+BW_ = r"\( \{ 13'd0 , CNT \} \+ 19'd1 \) < < \( \{ 1'b0 , BLKSZ \} \+ 4'd5 \) ;"
+for f_, lhs_, cnt_ in (('sys/ocram_ring_rd.sv', r"w =", 'cnt'),
+                       ('sys/hps_ocram_rx.sv', r"wire \[ 18 : 0 \] mwn =", 'k2 ? m_cnt [ 11 : 6 ] : m_cnt [ 5 : 0 ]'),
+                       ('sys/ocram_blk_req.sv', r"mwords =", 'cnt')):
+    t_ = ' '.join(tokens(pp(f_, OCMACS_SEC)))
+    ops_ = re.findall(r"\{ 13'd0 , ([^{}]*?) \}", t_)
+    n_ = re.sub(r"\{ 13'd0 , [^{}]*? \}", "{ 13'd0 , CNT }", t_)
+    check(ops_ == [cnt_] and len(re.findall(r"(?:^| )%s %s" % (lhs_, BW_), n_)) == 1 and
+          len(re.findall(BW_[:-2], n_)) == 1,
+          '%s: the block words are not one %s (cnt + 1) << (BLKSZ + 5) of the 6-bit count %s' % (f_, lhs_, cnt_))
+check(re.search(r"function automatic \[ 10 : 0 \] mwn \( input \[ 5 : 0 \] cnt \) ; reg \[ 18 : 0 \] w ;", ODTXT) and
+      re.search(r"function automatic \[ 18 : 0 \] mwords \( input \[ 5 : 0 \] cnt \) ;", ODTXT),
+      'ocram_ring_rd / ocram_blk_req: the block-word functions are not a 6-bit count into 19 bits')
+check(len(re.findall(r"localparam \[ 18 : 0 \] MW_0 = 19'd1 < < \( \{ 1'b0 , BLKSZ \} \+ 4'd5 \) ;", ODTXT)) == 1,
+      'ocram_ring_rd: MW_0 is not 19\'d1 << (BLKSZ + 5)')
+# the ring ids, the size table and the avail masks, by ring id {3 mount, 2 download, 1 SECTOR, 0 OSD}
+RGID = {'OSD': 0, 'SEC': 1, 'FIO': 2, 'MNT': 3}
+rg_ = re.findall(r"\bRG_(\w+) = 2'd(\d)", ODTXT)
+check(rg_ and all(RGID.get(a_) == int(b_) for a_, b_ in rg_) and {a_ for a_, _ in rg_} == set(RGID),
+      'hps_ocram_rx: the ring ids are not OSD 0, SEC 1, FIO 2, MNT 3 in every declaration: %s' % rg_)
+ORD_ = sorted(RGID, key=RGID.get, reverse=True)
+WT_ = ' , '.join(x + '_WORDS' for x in ORD_)
+check(len(re.findall(r"localparam \[ 63 : 0 \] W_TAB = \{ %s \} ;" % WT_, ODTXT)) == 1 and
+      len(re.findall(r"\bW_TAB = ", ODTXT)) == 1,
+      'ocram_ring_rd: W_TAB is not {MNT_WORDS, FIO_WORDS, SEC_WORDS, OSD_WORDS}')
+# each avail width holds head - tail up to twice the ring's largest size: 2 * words - 1 (the download ring's largest
+# is 8,192, FIO_RING 13)
+WMAX = {'OSD': 2048, 'SEC': 8192, 'FIO': 8192, 'MNT': 1024}
+avm_ = re.findall(r"localparam \[ 63 : 0 \] AV_MASK = \{ 16'h(\w+) , 16'h(\w+) , 16'h(\w+) , 16'h(\w+) \} ;", ODTXT)
+check(len(avm_) == 1 and [int(x, 16) for x in avm_[0]] == [2 * WMAX[x] - 1 for x in ORD_] and
+      len(re.findall(r"\bAV_MASK = ", ODTXT)) == 1,
+      'ocram_ring_rd: AV_MASK is not {16\'h%s} (2 * words - 1, by ring id)'
+      % ', 16\'h'.join('%04X' % (2 * WMAX[x] - 1) for x in ORD_))
+# the master's descriptors {.., log2 words, 0, base / 4} agree with the consumer's bases and sizes
+for d_, w_, b_ in (('C_RING2_OSD', 2048, 0x2000), ('C_RING4_SEC', 8192, 0x7000), ('C_RING0_MNT', 1024, 0x6000)):
+    m_ = re.findall(r"localparam \[ 31 : 0 \] %s = \{ 5'd\d+ , 5'd\d+ , 4'd(\d+) , 4'd0 , 14'h(\w+) \} ;" % d_, OSTXT)
+    check(len(m_) == 1 and 1 << int(m_[0][0]) == w_ and int(m_[0][1], 16) * 4 == b_,
+          'hps_ocram_master: %s is not %d words at 0x%04X' % (d_, w_, b_))
+check(re.search(r"localparam \[ 13 : 0 \] FIO_OFF = \( FIO_RING = = 32'd13 \) \? 14'h1C00 : 14'h0400 ;", OSTXT) and
+      re.search(r"localparam \[ 31 : 0 \] C_RING1_FIO = \{ 5'd5 , 5'd5 , FIO_RING \[ 3 : 0 \] , 4'd0 , FIO_OFF \} ;",
+                OSTXT),
+      'hps_ocram_master: FIO_OFF is not FIO_BASE / 4 (0x7000 or 0x1000), or C_RING1_FIO not 2^FIO_RING words there')
+# the DE25 build (MISTER_DE25): the same files, the mailbox's base 0x0 behind sys/de25/de25_f2h_ocram.sv
+O25TXT = ' '.join(' '.join(tokens(pp(f_, OCMACS + ['MISTER_DE25']))) for f_ in OCFILES)
+O25STXT = ' '.join(' '.join(tokens(pp(f_, OCMACS_SEC + ['MISTER_DE25']))) for f_ in OCFILES)
+for OT_, OWHO, HI_ in ((OTXT, 'DIAG', 'FFFF'), (OSTXT, 'SECTOR', 'FFFF'), (O25TXT, 'DE25 DIAG', '0000'),
+                       (O25STXT, 'DE25 SECTOR', '0000')):
     for r_ in ('araddr', 'awaddr'):
-        check(len(re.findall(r"assign %s = \{ 16'hFFFF , off_q \} ;" % r_, OT_)) == 1 and
+        check(len(re.findall(r"assign %s = \{ 16'h%s , off_q \} ;" % (r_, HI_), OT_)) == 1 and
               len(re.findall(r"\b%s = " % r_, OT_)) == 1,
-              'hps_ocram_master (%s): ' % OWHO + '%s is not one {16''hFFFF, off_q} assignment' % r_)
+              'hps_ocram_master (%s): ' % OWHO + '%s is not one {16''h%s, off_q} assignment' % (r_, HI_))
     check(re.findall(r"off_q < = (\w+) ;", OT_) == ['t_off'],
           'hps_ocram_master (%s): ' % OWHO + 'off_q has another source than t_off: %s' % re.findall(r"off_q < = (\w+) ;", OT_))
-    TSRC = re.findall(r"(?<![A-Za-z0-9_])t_off = (hj_off \( hj_k \)|[A-Za-z_]\w*) ;", OT_)
-    check(TSRC and len(re.findall(r"(?<![A-Za-z0-9_])t_off = ", OT_)) == len(TSRC) and
-          set(TSRC) <= set(CTRL) | {'evt_off', 'c0_off', 'c1_off', 'hj_off ( hj_k )'},
-          'hps_ocram_master (%s): ' % OWHO + 'an offset that is not a control localparam, evt_off, a consumer offset or hj_off: %s'
-          % ' '.join(sorted(set(TSRC))))
+    # ocram_arb: t_off is its idle default or one port's own offset
+    TSRC = re.findall(r"(?<![A-Za-z0-9_.])t_off = ([^;]*) ;", OT_)
+    check(TSRC and set(TSRC) <= {"16'h0000", 'off [ 16 * i + : 16 ]'},
+          'hps_ocram_master (%s): ' % OWHO + 'ocram_arb\'s t_off is not its ports\' offsets: %s' % TSRC)
+    # the master's ports: each offset a control localparam, a table of them, a consumer's or the writer's
+    PORTS_ = re.findall(r"\. off \( \{ ([^}]*) \} \)", OT_)
+    PSRC = [x.strip() for x in PORTS_[0].split(',')] if len(PORTS_) == 1 else []
+    check(PSRC and set(PSRC) <= set(CTRL) | {'c0_off', 'c1_off', 'w_off', 'poll_off', 'hj_off ( hj_k )'},
+          'hps_ocram_master (%s): ' % OWHO + 'an arbiter port\'s offset that is not a control localparam, a table, a '
+          'consumer\'s or the writer\'s: %s' % ' / '.join(PSRC or PORTS_))
+    check(set(re.findall(r"poll_off = (\w+) ;", OT_)) <= set(CTRL) and re.findall(r"poll_off = (\w+) ;", OT_),
+          'hps_ocram_master (%s): ' % OWHO + 'poll_off is not a table of control localparams')
+    # the writer: its off is C_IDX3 or evt_off, connected to w_off alone
+    WOFF_ = re.findall(r"assign off = ([^;]*) ;", OT_)
+    check(len(WOFF_) == 1 and set(re.findall(r"\w+", WOFF_[0])) <= {'rec_go', 'last_q', 'C_IDX3', 'evt_off'} and
+          len(re.findall(r"\. off \( w_off \)", OT_)) == 1 and not re.search(r"(?<![A-Za-z0-9_.])w_off = ", OT_),
+          'hps_ocram_master (%s): ' % OWHO + 'ocram_evt_wr\'s off is not C_IDX3 or evt_off into w_off: %s' % WOFF_)
     check(set(re.findall(r"hj_off = (\w+) ;", OT_)) <= set(CTRL),
           'hps_ocram_master (%s): ' % OWHO + 'hj_off returns a value that is not a control localparam')
     check(len(re.findall(r"wire \[ 15 : 0 \] evt_off = EVT_BASE \+ \( \( evt_index & \( EVT_WORDS - 1 \) \) < < 2 \) ;", OT_)) == 1
           and len(re.findall(r"evt_off = ", OT_)) == 1,
           'hps_ocram_master (%s): ' % OWHO + 'evt_off is not one EVT_BASE + ((index & (EVT_WORDS-1)) << 2) assignment')
-    check(len(re.findall(r"wire \[ 15 : 0 \] evt_index = head_q \+ \{ 10'd0 , rec_k \} ;", OT_)) == 1,
+    check(len(re.findall(r"wire \[ 15 : 0 \] evt_index = head_q \+ \{ (?:10|5)'d0 , rec_k \} ;", OT_)) == 1,
           'hps_ocram_master (%s): ' % OWHO + 'evt_index is not head_q + rec_k')
 # The consumers' own offsets: a control localparam or a ring word, hdr_off/pay1_off/pay2_off, each one
 # base + ((index & (words - 1)) << 2) of a localparam base and the ring's size.
 def consumer_offsets(text, who):
-    src = re.findall(r"req_off < = (\w+) ;", text)
-    check(len(src) == len(re.findall(r"req_off < = ", text)), '%s: a req_off assignment that is not one name' % who)
+    # one name, or one entry (16 bits at a ring id) of a table: a 64-bit concatenation of four names
+    asg = re.findall(r"req_off < = (\w+) (\[ \{ \w+ , 4'd0 \} \+ : 16 \] )?;", text)
+    check(len(asg) == len(re.findall(r"req_off < = ", text)),
+          '%s: a req_off assignment that is not one name or one table entry' % who)
     named = set(re.findall(r"wire \[ 15 : 0 \] (\w+) = [A-Za-z_]\w* \+ \( \( \w+ & \( \w+ - 1 \) \) < < 2 \) ;",
                            text))
-    check(src and set(src) <= set(CTRL) | named,
-          '%s: an offset that is not a control localparam or a ring word: %s' % (who, ' '.join(sorted(set(src)))))
+    src = set(n_ for n_, t_ in asg if not t_)
+    for tab in sorted(set(n_ for n_, t_ in asg if t_)):
+        d_ = re.findall(r"(?:localparam|wire) \[ 63 : 0 \] %s = \{ (\w+) , (\w+) , (\w+) , (\w+) \} ;" % tab, text)
+        check(len(d_) == 1, '%s: the offset table %s is not one concatenation of four names' % (who, tab))
+        src |= set(d_[0]) if len(d_) == 1 else {tab}
+    check(src and src <= set(CTRL) | named,
+          '%s: an offset that is not a control localparam or a ring word: %s' % (who, ' '.join(sorted(src))))
     check(len(re.findall(r"assign c_off = req_off ;", text)) == 1, '%s: c_off is not req_off alone' % who)
     return named
 def ring_wires(text, base, words, who):
@@ -973,8 +1192,10 @@ def ring_wires(text, base, words, who):
     return got
 rx_named = consumer_offsets(ODTXT, 'hps_ocram_rx')
 rx_rings = ring_wires(ODTXT, 'OSD_BASE', 'OSD_WORDS', 'hps_ocram_rx') | \
-           ring_wires(ODTXT, 'SEC_BASE', 'SEC_WORDS', 'hps_ocram_rx')
-check(rx_named == rx_rings, 'hps_ocram_rx: an offset wire is not an OSD_BASE or SEC_BASE ring word: %s'
+           ring_wires(ODTXT, 'SEC_BASE', 'SEC_WORDS', 'hps_ocram_rx') | \
+           ring_wires(ODTXT, 'FIO_BASE', 'FIO_WORDS', 'hps_ocram_rx') | \
+           ring_wires(ODTXT, 'MNT_BASE', 'MNT_WORDS', 'hps_ocram_rx')
+check(rx_named == rx_rings, 'hps_ocram_rx: an offset wire is not an OSD, SEC, FIO or MNT_BASE ring word: %s'
       % (rx_named ^ rx_rings))
 ts_named = consumer_offsets(OTXT, 'hps_ocram_tsink') - {'evt_off'}
 check(ts_named == ring_wires(OTXT, 'TS_BASE', 'TS_WORDS', 'hps_ocram_tsink'),
@@ -983,9 +1204,17 @@ check(ts_named == ring_wires(OTXT, 'TS_BASE', 'TS_WORDS', 'hps_ocram_tsink'),
 # the generate-time guards: a span above 0xF000 or a control constant above 0xFF stops elaboration
 for pat, who in ((r"OSD_BASE \+ OSD_WORDS \* 4 > 16'hF000", 'hps_ocram_rx'),
                  (r"SEC_BASE \+ SEC_WORDS \* 4 > 16'hF000", 'hps_ocram_rx'),
+                 (r"FIO_BASE \+ FIO_WORDS \* 4 > 16'hF000", 'hps_ocram_rx'),
+                 (r"MNT_BASE \+ MNT_WORDS \* 4 > 16'hF000", 'hps_ocram_rx'),
+                 (r"H_IDX0 > = 16'h0100", 'hps_ocram_rx'),
+                 (r"C_IDX0 > = 16'h0100", 'hps_ocram_rx'),
+                 (r"C_K11 > = 16'h0100", 'hps_ocram_master'),
+                 (r"H_IDX1 > = 16'h0100", 'hps_ocram_rx'),
+                 (r"C_IDX1 > = 16'h0100", 'hps_ocram_rx'),
                  (r"H_IDX2 > = 16'h0100", 'hps_ocram_rx'),
                  (r"C_IDX2 > = 16'h0100", 'hps_ocram_rx'),
                  (r"H_SECTOR > = 16'h0100", 'hps_ocram_master'),
+                 (r"H_MARK1 > = 16'h0100", 'hps_ocram_master'),
                  (r"TS_BASE \+ TS_WORDS \* 4 > 16'hF000", 'hps_ocram_tsink'),
                  (r"H_IDX4 > = 16'h0100", 'hps_ocram_tsink'),
                  (r"C_IDX4 > = 16'h0100", 'hps_ocram_tsink'),
@@ -1001,6 +1230,18 @@ def lp(suffix, width):
         r[m.group(1)] = int(m.group(2))
     return r
 KINDS, ORDS = lp('KIND', 16), lp('LINE', 8)
+# The one kind with no LINE localparam: WORDS (kind 6) never signals (reads and stores only, no CAUSE), so its one
+# ent() call passes literal zeros for CAUSE, LINE, CAUSE_BITS and the kind word, and no line or PENDING term names it
+NOLINE = {'WRD': 6}
+for b, k in sorted(NOLINE.items()):
+    check(KINDS.get(b) == k and b not in ORDS and
+          len(re.findall(r"\bent \( \w+ , %s_KIND , " % b, wtxt)) == 1 and
+          len(re.findall(r"\bent \( \w+ , %s_KIND , %s_VER , %s_OFF , %s_SIZE , 21'd0 , 8'd0 , 16'd0 , 32'd0 \)"
+                         % (b, b, b, b), wtxt)) == 1 and
+          not re.search(r'\b%s_lvl\b' % b.lower(), wtxt),
+          'lw_sys_window: %s, the kind without a line, is not kind %d with one ent() call of zero CAUSE, LINE, '
+          'CAUSE_BITS and kind word, and no level' % (b, k))
+    KINDS.pop(b, None)
 check(KINDS and set(KINDS) == set(ORDS), 'lw_sys_window: the blocks with a kind (%s) and with a LINE localparam (%s) '
       'differ' % (' '.join(sorted(KINDS)), ' '.join(sorted(ORDS))))
 calls = re.findall(r'\bent \( \w+ , (\w+)_KIND , [^;]*?, (\w+)_LINE ,', wtxt)
@@ -1043,6 +1284,17 @@ check(pm is not None and
       sorted(l.upper() for l, _ in pt) == sorted(b.upper() for _, b in pt) == sorted(b for _, b in terms),
       'lw_sys_window: PENDING does not put each line\'s level on its own entry\'s bit: %s' % pt)
 print('directory lines: %s' % ', '.join('%s ordinal %d' % (b, ORDS[b]) for b in sorted(ORDS) if ORDS[b]))
+# the mailbox's descriptors: each C_RING line ordinal its ring's own, none an LW entry's, and each one f2h_irq bit of
+# the f2h_irq check above (ordinal k at bit 7 + k)
+OFTXT = ' '.join(tokens(pp('sys/hps_ocram_master.sv', ['MISTER_OCRAM', 'MISTER_OCRAM_OSD', 'MISTER_OCRAM_FIO'])))
+ORING = {m.group(1): int(m.group(2)) for m in
+         re.finditer(r"localparam \[ 31 : 0 \] (C_RING\d_\w+) = \{ 5'd\d+ , 5'd(\d+) ,", OFTXT)}
+onz = sorted(o for o in ORING.values() if o)
+check(len(onz) == len(set(onz)) and not set(onz) & set(o for o in ORDS.values() if o) and
+      sorted(7 + o for o in onz) == sorted(OCRAM_LINES),
+      'hps_ocram_master: the descriptors\' line ordinals %s are not one a ring, apart from the LW entries\' %s, each '
+      'at its f2h_irq bit %s' % (ORING, ORDS, sorted(OCRAM_LINES)))
+print('mailbox lines: %s' % ', '.join('%s ordinal %d' % (r, o) for r, o in sorted(ORING.items()) if o))
 
 # ---- The wording: no word of the reference core's own devices in the framework's text ----
 print('-- wording: no reference-core device word in the LW files, the LW text of the stock files, tb/ or the guide; the guide in its own terms')
@@ -1064,7 +1316,7 @@ def lw_lines(path):
         if any(b for b, _ in stack): out.append((n, l))
     return out
 wfiles = [(p, None) for p in lwfiles + [SDC] * os.path.exists(SDC)] + [(p, 'lw') for p in stock + ['sys/emu_ports.vh']]
-wfiles += [(d + '/' + x, None) for d in ('tb', 'tb/hps') if os.path.isdir(d)
+wfiles += [(d + '/' + x, None) for d in ('tb', 'tb/hps', 'tb/golden') if os.path.isdir(d)
            for x in sorted(os.listdir(d)) if re.search(r'\.(s?v|sh|c|h)$', x)]
 GUIDE = 'docs/LW_BRIDGE.md'
 wfiles += [(GUIDE, None)]

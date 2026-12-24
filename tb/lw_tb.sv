@@ -145,16 +145,30 @@ endmodule
 
 module tb;
 
-`ifdef LW_DIAG
-localparam DIAG = `LW_DIAG;
+`ifdef MISTER_LW_DIAG
+localparam DIAG = 1;
+`define TB_SCRATCH win.scratch
+`define TB_SEC_RINGS win.sec.sector.rings
+`define TB_SEC_DIAG win.sec.sector.test_lwx, win.sec.sector.frames, win.sec.sector.drops, \
+                    win.sec.sector.hw, win.sec.sector.n_rej, win.sec.sector.n_skip, win.sec.sector.n_abort, \
+                    win.sec.sector.n_rfill, win.sec.sector.sum, win.sec.sector.tsreq, win.sec.sector.tsdone, \
+                    win.sec.sector.dseen
 `else
 localparam DIAG = 0;
+`define TB_SCRATCH 32'd0
+`define TB_SEC_RINGS 32'd0
+`define TB_SEC_DIAG 1'b0, 188'd0
 `endif
 function [31:0] dg(input [31:0] v); dg = DIAG ? v : 32'd0; endfunction
 
 reg clk = 0;            // clk_100m
 reg clk_run = 1;        // 0 = clk_100m stopped (low)
 always #5 clk = clk_run ? ~clk : 1'b0;
+
+// hps_io below is BLKSZ 3, and checks the LW SECTOR block's MISTER_LW_BLKSZ against it
+`ifndef MISTER_LW_BLKSZ
+`define MISTER_LW_BLKSZ 3
+`endif
 
 // clk_sys: half period LW_TB_SYS_HP_PS (default 33.8688 MHz), stretched by 50 ppm so its phase against clk_100m
 // sweeps at every rate, 100 MHz included. Edges are placed from an accumulated real time, so the 1 ps
@@ -242,6 +256,11 @@ end
 localparam TB_PADB = 1;
 `else
 localparam TB_PADB = 0;
+`endif
+`ifdef MISTER_LW_KBM
+localparam TB_KBM = 1;
+`else
+localparam TB_KBM = 0;
 `endif
 `ifdef MISTER_LW_EVT
 localparam TB_EVTB = 1;
@@ -666,7 +685,8 @@ assign cd_ack = TB_GEOMW ? 1'b0 : p_ack, cd_wr = TB_GEOMW ? 1'b0 : p_wr, cd_addr
 lw_save_mux #(.SAVE(0)) sv1_lw
 (
 	.HPS_BUS(`TB_CORE_BUS),
-	.core_rd(sv1.rd), .core_wr(sv1.wr), .core_lba(sv1.lba), .core_ack(sv1_ack), .core_write(sv1_write),
+	.core_rd(sv1.rd), .core_wr(sv1.wr), .core_lba(sv1.lba), .core_din(16'd0), .core_ack(sv1_ack),
+	.core_write(sv1_write),
 	.core_addr(sv1_addr), .core_data(sv1_din),
 	.hps_rd(sd_rd[TB_S1H]), .hps_wr(sd_wr[TB_S1H]), .hps_ack(sd_ack[TB_S1H]), .hps_write(sd_buff_wr),
 	.hps_addr(sd_addr14), .hps_data(sd_dout16)
@@ -678,7 +698,8 @@ assign sv2_addr = sd_addr14, sv2_din = sd_dout16;
 lw_save_mux #(.SAVE(1)) sv2_lw
 (
 	.HPS_BUS(`TB_CORE_BUS),
-	.core_rd(sv2.rd), .core_wr(sv2.wr), .core_lba(sv2.lba), .core_ack(sv2_ack), .core_write(sv2_write),
+	.core_rd(sv2.rd), .core_wr(sv2.wr), .core_lba(sv2.lba), .core_din(16'd0), .core_ack(sv2_ack),
+	.core_write(sv2_write),
 	.core_addr(sv2_addr), .core_data(sv2_din),
 	.hps_rd(sd_rd[TB_S2H]), .hps_wr(sd_wr[TB_S2H]), .hps_ack(sd_ack[TB_S2H]), .hps_write(sd_buff_wr),
 	.hps_addr(sd_addr14), .hps_data(sd_dout16)
@@ -811,22 +832,19 @@ function [511:0] pure_win;
 `ifdef MISTER_LW_EVT
 		e = {win.evt.evt.seq, win.evt.evt.cause, win.evt.evt.s_q, win.evt.evt.e_q};
 `endif
-		pure_win = {180'd0, win.scratch, o, doorbell, sys_irq, p, e};
+		pure_win = {180'd0, `TB_SCRATCH, o, doorbell, sys_irq, p, e};
 	end
 endfunction
 function [511:0] pure_sec;
 `ifdef MISTER_LW_SECTOR_SLOT
-	pure_sec = {169'd0, win.sec.sector.cause, win.sec.sector.rings, win.sec.sector.ans, win.sec.sector.btag,
+	pure_sec = {169'd0, win.sec.sector.cause, `TB_SEC_RINGS, win.sec.sector.ans, win.sec.sector.btag,
 	           win.sec.sector.rq_off0, win.sec.sector.rq_rd0, win.sec.sector.rq_lba, win.sec.sector.rq_xoff,
 	           win.sec.sector.rq_xrd,
 	           win.sec.sector.rq_xwr, win.sec.sector.rq_xlba, win.sec.sector.abort_pend, win.sec.sector.wspec,
 	           win.sec.sector.wcom, win.sec.sector.wvis, win.sec.sector.wsl,
 	           win.sec.sector.exp_w,
 	           win.sec.sector.flen_w, win.sec.sector.fdrops, win.sec.sector.bfail, win.sec.sector.en_lwx,
-	           win.sec.sector.xen_lwx, win.sec.sector.test_lwx, win.sec.sector.frames, win.sec.sector.drops,
-	           win.sec.sector.hw, win.sec.sector.n_rej, win.sec.sector.n_skip, win.sec.sector.n_abort,
-	           win.sec.sector.n_rfill, win.sec.sector.sum, win.sec.sector.tsreq, win.sec.sector.tsdone,
-	           win.sec.sector.dseen, win.sec.sector.sb2};
+	           win.sec.sector.xen_lwx, `TB_SEC_DIAG, win.sec.sector.sb2};
 `else
 	pure_sec = 0;
 `endif
@@ -882,6 +900,7 @@ always @(posedge clk) if (win.sec.sector.fire) t_fire = $realtime;
 // a host that sees a frame counted reads that frame's sum.
 integer sum_moves = 0, sum_alone = 0;
 `ifdef MISTER_LW_SECTOR_SLOT
+`ifdef MISTER_LW_DIAG
 reg [19:0] sum_p = 0;
 reg [15:0] frames_p = 0;
 always @(posedge clk) begin
@@ -892,6 +911,7 @@ always @(posedge clk) begin
 	sum_p    <= win.sec.sector.sum;
 	frames_p <= win.sec.sector.frames;
 end
+`endif
 `endif
 
 integer fails = 0, checks = 0, lchecks = 0;
@@ -1286,7 +1306,7 @@ task pad_hold_cases;
 			end
 		for (r = 0; r < 20; r = r + 1) axi_write(pad_addr(8'h1A, 8'hAF), 32'h00000040 + r, 4'hF);   // spinner_2
 		axi_read(PADB, 0, s1, dl0, nb);
-		check("T-PAD1: STAT counts the 4 spinner stores past the FIFO", s1, s0 + 32'd4);
+		check("T-PAD1: STAT counts the 4 spinner stores past the FIFO", s1, s0 + 32'd4 + (TB_KBM ? 32'h00100000 : 0));
 		check("T-PAD1: no register moves while clk_sys is stopped",
 		      {joy0, joy1, joy2, joy3, joy4, joy5, lstk, rstk, pdl, spn} === r0, 1);
 		sys_run = 1;
@@ -1310,6 +1330,274 @@ task pad_hold_cases;
 		check("T-PAD1: STAT holds its count after the restart", v, s0 + 32'd4);
 	end
 endtask
+
+`ifdef MISTER_LW_KBM
+// MISTER_LW_KBM (arm K, and arm Y with MISTER_DISABLE_SPI_KBM): hps_io's key, mouse and trigger outputs, read through
+// the hierarchy; each toggle of ps2_key[10] and ps2_mouse[24] logged on clk_sys, with the value it came with.
+wire [10:0] tb_key  = hps_io.ps2_key;
+wire [24:0] tb_mse  = hps_io.ps2_mouse;
+wire [15:0] tb_mext = hps_io.ps2_mouse_ext;
+wire [95:0] tb_trig = {hps_io.joystick_rt_analog_5, hps_io.joystick_lt_analog_5, hps_io.joystick_rt_analog_4,
+                       hps_io.joystick_lt_analog_4, hps_io.joystick_rt_analog_3, hps_io.joystick_lt_analog_3,
+                       hps_io.joystick_rt_analog_2, hps_io.joystick_lt_analog_2, hps_io.joystick_rt_analog_1,
+                       hps_io.joystick_lt_analog_1, hps_io.joystick_rt_analog_0, hps_io.joystick_lt_analog_0};
+reg   [9:0] key_log [0:255];
+reg  [39:0] mse_log [0:255];          // {ps2_mouse_ext, ps2_mouse[23:0]} at the toggle
+integer     n_key = 0, n_mse = 0;
+reg         key_t = 0, mse_t = 0;
+always @(negedge clk_sys) begin
+	if (tb_key[10] !== key_t) begin key_log[n_key % 256] = tb_key[9:0]; n_key = n_key + 1; key_t = tb_key[10]; end
+	if (tb_mse[24] !== mse_t) begin
+		mse_log[n_mse % 256] = {tb_mext, tb_mse[23:0]}; n_mse = n_mse + 1; mse_t = tb_mse[24];
+	end
+end
+
+// The key frames: the bytes the link sends, the store's word (the last four bytes, the last lowest) and ps2_key[9:0]
+// as the link's frame end forms it: {pressed, extended, code}, or the three special frames' own codes.
+localparam KF_N = 8;
+function [63:0] kf_bytes(input integer i);   // up to 8 bytes, first byte highest; kf_len(i) of them
+	case (i)
+		0: kf_bytes = 64'h1C;                   // make
+		1: kf_bytes = 64'hF01C;                 // break
+		2: kf_bytes = 64'hE074;                 // extended make
+		3: kf_bytes = 64'hE0F074;               // extended break
+		4: kf_bytes = 64'hE012E07C;             // print screen, make
+		5: kf_bytes = 64'hE0F07CE0F012;         // print screen, break
+		6: kf_bytes = 64'hE11477E1F014F077;     // pause
+		default: kf_bytes = 64'hE01F;           // extended make, another code
+	endcase
+endfunction
+function integer kf_len(input integer i);
+	kf_len = (i == 0) ? 1 : (i == 1 || i == 2 || i == 7) ? 2 : (i == 3) ? 3 : (i == 4) ? 4 : (i == 5) ? 6 : 8;
+endfunction
+function [9:0] kf_key(input integer i);
+	case (i)
+		0: kf_key = 10'h21C; 1: kf_key = 10'h01C; 2: kf_key = 10'h374; 3: kf_key = 10'h174;
+		4: kf_key = 10'h37C; 5: kf_key = 10'h17C; 6: kf_key = 10'h377; default: kf_key = 10'h31F;
+	endcase
+endfunction
+
+// one key frame on the link: 0x05, then a word per byte
+task spi_key(input integer i);
+	integer b;
+	reg [63:0] by;
+	begin
+		by = kf_bytes(i);
+		@(negedge clk_sys); io_enable = 1;
+		spi_w(16'h0005);
+		for (b = kf_len(i) - 1; b >= 0; b = b - 1) spi_w({8'h00, by[8 * b +: 8]});
+		io_enable = 0; repeat (4) @(negedge clk_sys);
+	end
+endtask
+// one mouse packet on the link: 0x04 and its three words
+task spi_mouse(input [15:0] w1, input [15:0] w2, input [15:0] w3);
+	begin
+		@(negedge clk_sys); io_enable = 1;
+		spi_w(16'h0004); spi_w(w1); spi_w(w2); spi_w(w3);
+		io_enable = 0; repeat (4) @(negedge clk_sys);
+	end
+endtask
+
+`ifdef MISTER_DISABLE_SPI_KBM
+localparam TB_SPIKBM = 0;              // the link's 0x04, 0x05 and 0x46 arms are not built
+`else
+localparam TB_SPIKBM = 1;
+`endif
+
+// K1: every key frame on the link and as a store, ps2_key identical; two mouse packets with their extension; the six
+// trigger pairs. With MISTER_DISABLE_SPI_KBM the link's frames change nothing and the stores land as the link's would.
+task kbm_k1;
+	reg  [9:0] kl;
+	reg [39:0] ml;
+	reg [95:0] t0;
+	reg [15:0] tl, ts;
+	integer i, n0, m0, np;
+	begin
+		$display("-- K1: PAD K0 lists 0x04 and 0x05, K2 lists 0x46, K8 is unchanged");
+		rd("PAD K0: 0x02, 0x03, 0x04, 0x05, 0x10-0x13, 0x1A", 21'h40060, 32'h040F003C);
+		rd("PAD K1: 0x3D", 21'h40064, 32'h20000000);
+		rd("PAD K2: 0x46", 21'h40068, 32'h00000040);
+		rd("PAD K8: {16, 24}", 21'h40080, 32'h00100018);
+		$display("-- K1: every key frame over the link and as a store at 0x05 index 0, ps2_key the same");
+		for (i = 0; i < KF_N; i = i + 1) begin
+			n0 = n_key; kl = tb_key[9:0];
+			spi_key(i);
+			settle;
+			if (TB_SPIKBM) begin
+				check($sformatf("K1 frame %0d over the link: one toggle", i), n_key - n0, 1);
+				check($sformatf("K1 frame %0d over the link: ps2_key", i), {22'd0, tb_key[9:0]}, {22'd0, kf_key(i)});
+				kl = tb_key[9:0];
+			end
+			else begin
+				check($sformatf("K1 frame %0d over the link: no toggle", i), n_key - n0, 0);
+				check($sformatf("K1 frame %0d over the link: ps2_key unchanged", i), {22'd0, tb_key[9:0]}, {22'd0, kl});
+				kl = kf_key(i);
+			end
+			n0 = n_key;
+			axi_write(pad_addr(8'h05, 8'h00), kf_bytes(i), 4'hF);
+			settle;
+			check($sformatf("K1 frame %0d as a store: one toggle", i), n_key - n0, 1);
+			check($sformatf("K1 frame %0d as a store: ps2_key as the link forms it", i), {22'd0, tb_key[9:0]},
+			      {22'd0, kl});
+		end
+		$display("-- K1: two mouse packets over the link, then as stores: the extension at index 1, the packet at 0");
+		for (i = 0; i < 2; i = i + 1) begin
+			// {ext, packet}: 0xCAFE, 0x7F8009 from words 7E09 0A80 0C7F; 0x9501, 0x040302 from 0102 0503 0904
+			m0 = n_mse; ml = {tb_mext, tb_mse[23:0]};
+			if (i == 0) spi_mouse(16'h7E09, 16'h0A80, 16'h0C7F); else spi_mouse(16'h0102, 16'h0503, 16'h0904);
+			settle;
+			if (TB_SPIKBM) begin
+				check($sformatf("K1 mouse %0d over the link: one toggle", i), n_mse - m0, 1);
+				check($sformatf("K1 mouse %0d over the link: packet", i), {8'd0, tb_mse[23:0]},
+				      i == 0 ? 32'h007F8009 : 32'h00040302);
+				check($sformatf("K1 mouse %0d over the link: extension", i), {16'd0, tb_mext}, i == 0 ? 32'hCAFE : 32'h9501);
+			end
+			else begin
+				check($sformatf("K1 mouse %0d over the link: no toggle", i), n_mse - m0, 0);
+				check($sformatf("K1 mouse %0d over the link: packet and extension unchanged", i),
+				      {tb_mext, tb_mse[23:0]} === ml, 1);
+			end
+			// the stores, to a cleared pair first so the values cannot be the link's left over
+			axi_write(pad_addr(8'h04, 8'h01), 32'h00000000, 4'hF);
+			axi_write(pad_addr(8'h04, 8'h00), 32'h00000000, 4'hF);
+			settle;
+			m0 = n_mse;
+			axi_write(pad_addr(8'h04, 8'h01), i == 0 ? 32'hFFFFCAFE : 32'h00009501, 4'hF);
+			settle;
+			check($sformatf("K1 mouse %0d: the extension's store toggles nothing", i), n_mse - m0, 0);
+			check($sformatf("K1 mouse %0d: the extension lands", i), {16'd0, tb_mext}, i == 0 ? 32'hCAFE : 32'h9501);
+			axi_write(pad_addr(8'h04, 8'h00), i == 0 ? 32'hFF7F8009 : 32'h00040302, 4'hF);
+			settle;
+			check($sformatf("K1 mouse %0d: the packet's store toggles once", i), n_mse - m0, 1);
+			check($sformatf("K1 mouse %0d: at the toggle, the packet and its extension as the link leaves them", i),
+			      mse_log[(n_mse - 1) % 256] === (i == 0 ? 40'hCAFE7F8009 : 40'h9501040302), 1);
+		end
+		$display("-- K1: the stores at no key are ignored (0x05 index 1, 0x04 index 2, 0x46 index 6 and 8)");
+		np = n_padwe;
+		axi_write(pad_addr(8'h05, 8'h01), 32'h0000001C, 4'hF);
+		axi_write(pad_addr(8'h04, 8'h02), 32'h00123456, 4'hF);
+		axi_write(pad_addr(8'h46, 8'h06), 32'h00005A5A, 4'hF);
+		axi_write(pad_addr(8'h46, 8'h08), 32'h00005A5A, 4'hF);
+		settle;
+		check("K1: stores at no key: nothing crosses", n_padwe - np, 0);
+		$display("-- K1: the six trigger pairs over the link, then as stores at 0x46 index 0-5");
+		for (i = 0; i < 6; i = i + 1) begin
+			t0 = tb_trig; tl = 16'h1100 + 16'h2211 * i; ts = 16'h0C0D + 16'h1010 * i;
+			spi_cmd3(16'h0046, i, tl);
+			settle;
+			if (TB_SPIKBM)
+				check($sformatf("K1 trigger %0d over the link: {rt, lt}", i), {16'd0, tb_trig[16 * i +: 16]}, {16'd0, tl});
+			else
+				check($sformatf("K1 trigger %0d over the link: unchanged", i), tb_trig === t0, 1);
+			t0 = tb_trig;
+			axi_write(pad_addr(8'h46, i), {16'hFFFF, ts}, 4'hF);
+			settle;
+			check($sformatf("K1 trigger %0d as a store: {rt, lt}", i), {16'd0, tb_trig[16 * i +: 16]}, {16'd0, ts});
+			check($sformatf("K1 trigger %0d as a store: the other pairs unchanged", i),
+			      (tb_trig & ~(96'hFFFF << (16 * i))) === (t0 & ~(96'hFFFF << (16 * i))), 1);
+		end
+		$display("-- K1: a trigger is a level: 50 stores with clk_sys stopped cross once, the last");
+		sys_run = 0; repeat (20) @(negedge clk);
+		np = n_padwe; n0 = n_key;
+		axi_write(pad_addr(8'h02, 8'h00), 32'h00000077, 4'hF);   // the word in flight
+		repeat (40) @(negedge clk);                               // launched before the first trigger store lands
+		for (i = 0; i < 50; i = i + 1) axi_write(pad_addr(8'h46, 8'h02), 32'h00000100 + i, 4'hF);
+		sys_run = 1; repeat (slow(300)) @(negedge clk);
+		check("K1: the trigger pair crossed once, behind the word in flight", n_padwe - np, 2);
+		check("K1: trigger 2 holds the last store", {16'd0, tb_trig[32 +: 16]}, 32'h00000131);
+		check("K1: no key toggled", n_key - n0, 0);
+	end
+endtask
+
+// K2's key events: make and break of codes 0x10 up, alternately (a break is 0xF0 then the code)
+function [31:0] k2_raw(input integer i);
+	k2_raw = i[0] ? 32'h0000F010 + i : 32'h00000010 + i;
+endfunction
+function [9:0] k2_key(input integer i);
+	k2_key = i[0] ? 10'h010 + i : 10'h210 + i;
+endfunction
+
+// K2: the FIFO at its level. A host that does not pace drops what finds the FIFO full, counted; one that paces by
+// STAT's level loses nothing, its events arriving in store order.
+task kbm_k2;
+	reg [31:0] s0, s1, dl0;
+	integer i, n0, m0, nb, bad, waits, full_seen, nk, nm, t;
+	begin
+		$display("-- K2: a host that does not pace: 20 key stores with clk_sys stopped, 16 queued, 4 dropped");
+		axi_read(PADB, 0, s0, dl0, nb);
+		check("K2: STAT level 0 at rest", {27'd0, s0[20:16]}, 0);
+		sys_run = 0; repeat (20) @(negedge clk);
+		n0 = n_key;
+		axi_write(pad_addr(8'h02, 8'h00), 32'h00000078, 4'hF);   // the word in flight
+		repeat (40) @(negedge clk);
+		for (i = 0; i < 20; i = i + 1) axi_write(pad_addr(8'h05, 8'h00), k2_raw(i), 4'hF);
+		axi_read(PADB, 0, s1, dl0, nb);
+		check("K2: STAT level 16, the FIFO full", {27'd0, s1[20:16]}, 16);
+		check("K2: STAT drops counts the 4 stores past the FIFO", {16'd0, s1[15:0]}, {16'd0, s0[15:0] + 16'd4});
+		sys_run = 1;
+		t = 0; while (n_key - n0 < 16 && t < slow(20000)) begin @(negedge clk); t = t + 1; end
+		settle;
+		check("K2: 16 keys delivered", n_key - n0, 16);
+		bad = 0;
+		for (i = 0; i < 16; i = i + 1) if (key_log[(n0 + i) % 256] !== k2_key(i)) bad = bad + 1;
+		check("K2: the first 16 in store order", bad, 0);
+		axi_read(PADB, 0, s1, dl0, nb);
+		check("K2: STAT after the drain: level 0, the drops held", s1, {11'd0, 5'd0, s0[15:0] + 16'd4});
+
+		$display("-- K2: a host that paces by STAT: 40 events (keys, and every fifth a mouse packet), none dropped");
+		axi_read(PADB, 0, s0, dl0, nb);
+		sys_run = 0; repeat (20) @(negedge clk);
+		n0 = n_key; m0 = n_mse; nk = 0; nm = 0; waits = 0; full_seen = 0;
+		axi_write(pad_addr(8'h02, 8'h00), 32'h00000079, 4'hF);   // the word in flight
+		repeat (40) @(negedge clk);
+		fork
+			begin : pacer
+				integer e, need;
+				reg [31:0] st;
+				for (e = 0; e < 40; e = e + 1) begin
+					need = (e % 5 == 4) ? 2 : 1;
+					axi_read(PADB, 0, st, dl0, nb);
+					while (5'd16 - st[20:16] < need) begin
+						waits = waits + 1;
+						if (st[20:16] == 5'd16) full_seen = 1;
+						axi_read(PADB, 0, st, dl0, nb);
+					end
+					if (need == 2) begin
+						axi_write(pad_addr(8'h04, 8'h01), 32'h00001000 + nm, 4'hF);
+						axi_write(pad_addr(8'h04, 8'h00), 32'h00200000 + nm, 4'hF);
+						nm = nm + 1;
+					end
+					else begin
+						axi_write(pad_addr(8'h05, 8'h00), k2_raw(nk), 4'hF);
+						nk = nk + 1;
+					end
+				end
+			end
+			begin : clock
+				t = 0;
+				while (!full_seen && t < 100000) begin @(negedge clk); t = t + 1; end
+				repeat (200) @(negedge clk);
+				sys_run = 1;
+			end
+		join
+		t = 0;
+		while ((n_key - n0 < nk || n_mse - m0 < nm) && t < slow(20000)) begin @(negedge clk); t = t + 1; end
+		settle;
+		check("K2: the pacing host met a full FIFO and waited", full_seen && waits > 0, 1);
+		check("K2: 32 keys delivered", n_key - n0, 32);
+		check("K2: 8 mouse packets delivered", n_mse - m0, 8);
+		bad = 0;
+		for (i = 0; i < 32; i = i + 1) if (key_log[(n0 + i) % 256] !== k2_key(i)) bad = bad + 1;
+		check("K2: every key in store order", bad, 0);
+		bad = 0;
+		for (i = 0; i < 8; i = i + 1)
+			if (mse_log[(m0 + i) % 256] !== {16'h1000 + i[15:0], 24'h200000 + i[23:0]}) bad = bad + 1;
+		check("K2: every mouse packet with its own extension, in store order", bad, 0);
+		axi_read(PADB, 0, s1, dl0, nb);
+		check("K2: STAT: level 0, no drop", s1, {11'd0, 5'd0, s0[15:0]});
+	end
+endtask
+`endif
 `endif
 
 // The host's first two drain steps on a CAUSE word: read it, store the value back (write-one-to-clear).
@@ -1420,8 +1708,9 @@ assign tr_osd = !win.osd.osd.hen_s && !win.osd.osd.hd &&
 assign tr_osd = 1'b1;
 `endif
 `ifdef MISTER_LW_LANE
-assign tr_lane = !win.lane.lane.hen_s && win.lane.lane.ps == 0 && !win.lane.lane.own && !win.lane.lane.hold &&
-                 !win.lane.lane.strobe && win.lane.lane.sel == 0 && win.lane.lane.rptr == tb_g2b(win.lane.lane.wg_s) &&
+assign tr_lane = !win.lane.lane.hen_s && win.lane.lane.seq.ps == 0 && !win.lane.lane.seq.own &&
+                 !win.lane.lane.seq.hold && !win.lane.lane.seq.strobe && win.lane.lane.seq.sel == 0 &&
+                 win.lane.lane.rptr == tb_g2b(win.lane.lane.wg_s) &&
                  win.lane.lane.lane_r_lwgray == (win.lane.lane.rptr ^ (win.lane.lane.rptr >> 1)) &&
                  win.lane.lane.lane_rw_lwgray == (win.lane.lane.rwp ^ (win.lane.lane.rwp >> 1));
 `else
@@ -2469,7 +2758,8 @@ task lane_cause_cases;
 		ln_trial(1, 400, same, lat, eff);
 		ctr = lat - eff;
 		hits = 0;
-		for (k = 0; k < 4 && hits < 2; k = k + 1)
+		// up to 12 sweeps: at some clk_sys rates and seeds the edge is met once in 4 or not at all
+		for (k = 0; k < 12 && hits < 2; k = k + 1)
 			for (m = -8; m <= 8; m = m + 1) begin
 				ln_trial(1, (ctr + m > 0) ? ctr + m : 0, same, lat, eff);
 				hits = hits + same;
@@ -2947,9 +3237,16 @@ task dm_build;
 		if (TB_PAD) begin
 			dm_entry(e, 1, 32'h00010001, 32'h40000, 32'h40000, 0, 0, 0);           // PAD 1.1
 			dm[16 + 32 * e + 8] = 32'h040F000C; dm[16 + 32 * e + 9] = 32'h20000000;   // K0-K7: the opcode bitmap
+			if (TB_KBM) begin dm[16 + 32 * e + 8] = 32'h040F003C; dm[16 + 32 * e + 10] = 32'h00000040; end
 			dm[16 + 32 * e + 16] = 32'h00100018;                                       // K8 {spinner FIFO, slots}
 `ifdef MISTER_DISABLE_SPI_PAD
 			dm[16 + 32 * e + 17] = 32'd1;                                              // K9: no link pad arm
+`endif
+`ifdef MISTER_LW_KBM_CODES
+			dm[16 + 32 * e + 17] = dm[16 + 32 * e + 17] | ((`MISTER_LW_KBM_CODES & 3) << 1);   // K9 2:1: code set
+`endif
+`ifdef MISTER_DISABLE_SPI_KBM
+			dm[16 + 32 * e + 17] = dm[16 + 32 * e + 17] | 32'd8;                      // K9 bit 3: no link key arms
 `endif
 			e = e + 1;
 		end
@@ -2971,6 +3268,9 @@ task dm_build;
 			dm_entry(e, 3, 32'h00020000, 32'h04000, 32'h02000, 0, 0, 0);           // OSDBUF 2.0
 			dm[16 + 32 * e + 8] = TB_MENU ? 32'h00140100 : 32'h00100100;              // K0 {rows, bytes per row}
 			dm[16 + 32 * e + 9] = 32'h01000000;                                        // K1 {FIFO entries, 0}
+`ifdef MISTER_DISABLE_SPI_OSD
+			dm[16 + 32 * e + 10] = 32'd1;                                              // K2: no link row write
+`endif
 			e = e + 1;
 		end
 		if (TB_EVT) begin
@@ -3383,7 +3683,7 @@ task ena_cases;
 		rd("OWNED: nothing owned", OWNEDA, 32'd0);
 		check("GPI[22] reads 0", tb_gpi[22], 0);
 		nw0 = n_lwwr;
-		v0 = win.scratch;   // what earlier cases left (0 without LW_DIAG)
+		v0 = `TB_SCRATCH;   // what earlier cases left (0 without MISTER_LW_DIAG)
 		axi_write(SCR, 32'h12345678, 4'hF);
 		rd("no enable: SCRATCH unchanged", SCR, v0);
 		axi_write(LINEN, 32'hFFFFFFFF, 4'hF);
@@ -3834,6 +4134,47 @@ task fresh_cases;
 endtask
 
 `ifdef MISTER_LW_SECTOR_SLOT
+// 3.1.10: ACCEPT with no frame open. From configuration, before any BEGIN, it reads not ok and closed, and a DATA
+// store is ignored: no phantom frame of the primary's length takes it. (sec_accept_fall: the enable's fall.)
+task sec_accept_idle;
+	reg [9:0] w0;
+	begin
+		$display("-- SECTOR ACCEPT from configuration (3.1.10): no frame open, a DATA store before any BEGIN ignored");
+		rd("ACCEPT before any BEGIN: not ok, closed, nothing taken", SEC + S_ACCEPT, 32'h40000000);
+		w0 = win.sec.sector.wspec;
+		sec_data(0, pat(32'd0, 0));
+		sec_data(1, pat(32'd0, 1));
+		rd("two DATA stores before any BEGIN: still not ok, next_index 0", SEC + S_ACCEPT, 32'h40000000);
+		check("... and they entered nothing", {win.sec.sector.wspec == w0, win.sec.sector.wcom == w0}, 2'b11);
+	end
+endtask
+// 3.1.10: a frame stored whole reads ok; the enable's fall closes it, so ACCEPT reads not ok and closed again,
+// next_index 0, under that enable's end and under the next one until its BEGIN.
+task sec_accept_fall;
+	reg [31:0] v, lba;
+	begin
+		$display("-- SECTOR ACCEPT after the enable's fall (3.1.10): not ok, closed");
+		lba = 32'h00007E00;
+		ena_short;
+		sec_wr(S_CTRL, C_EN0); settle;
+		n0 = cd_frames;
+		cd_request(lba); settle; cause_drain(SEC);
+		sec_wr(S_BEGIN0, lba);
+		frame_data(lba, 0, TB_FRAME);
+		rd("a frame stored whole: ACCEPT ok", SEC + S_ACCEPT, 32'h80000000 | TB_FRAME);
+		wait_frame(n0);
+		check_buf("that frame completes", lba, TB_FRAME);
+		host_end;
+		ena_rd(v);
+		check("the ID view ended the enable", v[31], 0);
+		repeat (slow(200)) @(negedge clk);
+		rd("after the enable's fall: not ok, closed, next_index 0", SEC + S_ACCEPT, 32'h40000000);
+		ena_short;
+		rd("under the next enable, before its BEGIN: still not ok, closed", SEC + S_ACCEPT, 32'h40000000);
+		cause_drain(SEC); host_end;
+	end
+endtask
+
 // SECTOR at the next program's ID view, in each state of the primary slot, with clk_sys running or stopped
 // across it. The ack completes, en_sys drops, the slot is SPI's again, and an SPI frame serves it.
 integer sx_fs = -1;     // the feeder's state in the cycle the enable fell
@@ -4015,9 +4356,61 @@ task sec_view_queued;
 		ena_take; cause_drain(SEC); host_end;
 	end
 endtask
+// 3.1.6: a save-slot READ stored in full behind the primary's last two words, with clk_sys stopped from before
+// those stores to just after the ID view. The save frame commits whole on its last word, so its link stays in DRAIN,
+// the level up, for the ~257 cycles its entries take to become visible; on restart the feeder ends the primary's
+// frame and meets slot 1's BEGIN_S inside that window. The frame in flight completes; the queued one never starts
+// (no ack, no strobe), the queue is discarded once the level falls, and its request stands for SPI.
+integer sx_win = 0;     // clk_sys edges at which the idle feeder met a BEGIN with hen_s up and the enable low
+always @(posedge clk_sys)
+	if (win.sec.sector.qv && win.sec.sector.fidle && win.sec.sector.qt == 2'd1 && win.sec.sector.hen_s && !win.en_q)
+		sx_win = sx_win + 1;
+task sec_view_close;
+	reg [31:0] v, lba;
+	reg  [6:0] l;
+	reg        ok;
+	integer a0, s0x, t, lp, w0;
+	string  w;
+	begin
+		w = "a save-slot frame committed behind the primary's last words, the ID view at once";
+		$display("-- SECTOR closing to new starts (3.1.6): %s never starts", w);
+		lba = 32'h00007D00; l = 7'h4D; lp = TB_FRAME - 2;
+		ena_short;
+		sec_wr(S_CTRL, C_EN0 | C_EN1); settle;
+		check({w, ": both slots bound"}, {blk_dn[18], save_dn[9]}, 2'b11);
+		a0 = sv1.acks; s0x = sv1.strobes; n0 = cd_frames; w0 = sx_win;
+		cd_request(lba); sv1.go(0, l); settle; cause_drain(SEC);
+		sec_wr(S_BEGIN0, lba);
+		frame_data(lba, 0, lp);
+		t = 0;
+		while (!(win.sec.sector.fs == 2'd2 && win.sec.sector.fexp == lp && !win.sec.sector.em && !win.sec.sector.qv) &&
+		       t < slow(40000)) begin @(negedge clk); t = t + 1; end
+		check({w, ": the primary's frame waits for its last two words"}, win.sec.sector.fexp, lp);
+		@(negedge clk_sys); sys_run = 0; repeat (20) @(negedge clk);
+		frame_data(lba, lp, TB_FRAME);
+		sec_wr(S_BEGIN1, {25'd0, l});
+		sv_store({25'd0, l}, 0, TB_XFRAME0);              // its last store commits it whole
+		host_end;
+		sys_run = 1;
+		ena_rd(v);
+		check({w, ": the ID view ended the enable"}, v[31], 0);
+		wait_frame(n0);
+		check_buf({w, ": the frame in flight completes whole"}, lba, TB_FRAME);
+		t = 0; while ((blk_dn[18] || blk_dn[17]) && t < slow(5000)) begin @(negedge clk); t = t + 1; end
+		repeat (slow(2000)) @(negedge clk);
+		check({w, ": the idle feeder met slot 1's BEGIN_S with the level still up"}, sx_win - w0 > 0, 1);
+		check({w, ": no ack, no strobe: the queued frame never started"}, (sv1.acks - a0) + (sv1.strobes - s0x), 0);
+		check({w, ": the queue discarded"}, win.sec.sector.rptr == win.sec.sector.wcom, 1);
+		sv1_spi_wait(ok);
+		check({w, ": slot 1 back on SPI, its request seen by hps_io"}, ok, 1);
+		sv1_spi_serve(w, 16'h3D00);
+		ena_take; cause_drain(SEC); host_end;
+	end
+endtask
 task sec_view_cases;
 	integer sc;
 	begin
+		sec_accept_fall;
 		for (sc = 0; sc < 6; sc = sc + 1) sec_view(sc, 1'b0);
 		sec_view(1, 1'b1);
 		sec_view(3, 1'b1);
@@ -4027,6 +4420,7 @@ task sec_view_cases;
 		sec_view_save(3, 1'b1);
 		sec_view_save(4, 1'b1);
 		sec_view_queued;
+		sec_view_close;
 	end
 endtask
 `endif
@@ -4035,8 +4429,13 @@ endtask
 // The lane at the next program's ID view, with a frame open, three queued and one held mid-play by the link's
 // wait: the one in flight completes, the queued never strobe, the open one is abandoned, a link word after is
 // intact. A capture frame cut mid-play: its replies land after the enable fell and are discarded.
+// 3.1.6: clk_sys edges at which the idle player met a BEGIN with hen_s up and the enable low
+integer ln_win = 0, lw0 = 0;
+always @(posedge clk_sys)
+	if (win.lane.lane.s_idle && win.lane.lane.avail && win.lane.lane.qk[0] && win.lane.lane.hen_s && !win.en_q)
+		ln_win = ln_win + 1;
 task lane_view_cases;
-	reg [31:0] p, dr, rs;
+	reg [31:0] p, dr, rs, pc;
 	integer b0, k;
 	begin
 		$display("-- LANE at an ID view: one frame mid-play, three queued, one open");
@@ -4097,6 +4496,39 @@ task lane_view_cases;
 		check("cut capture: RSTAT under the new enable: none waiting, no drop counted", rs, {rd0, 16'd0});
 		rd("cut capture: CAUSE under the new enable: clear", LCAUSE, 32'd0);
 		check("cut capture: line 3 low under the new enable", lines[2], 0);
+
+		// 3.1.6: frame 2 queued behind frame 1, which the link's wait holds mid-play, then frame 3 of 600 words,
+		// whose END commits 602 entries at once just before the ID view: the link stays in DRAIN, its level up,
+		// while they become visible. Released, frame 1 completes (b); the idle player meets frame 2's BEGIN inside
+		// that window and must not start it (c): no strobe of 2 or 3, both popped once the level falls.
+		$display("-- LANE closing to new starts (3.1.6): the frame mid-play completes, the queued one never starts");
+		ena_short;
+		lane_count(p, dr);
+		f_set(0, 16'h001E, 4);
+		for (k = 0; k < 4; k = k + 1) fw[k] = 16'h7400 + k;
+		ioctl_wait = 1;
+		lane_send(1);
+		repeat (slow(200)) @(negedge clk);
+		check("closing: the first frame holds mid-play", lane_own, 1);
+		b0 = bus_n; lw0 = ln_win;
+		f_set(0, 16'h001E, 1); fw[0] = 16'h7500;
+		lane_send(1);                                      // frame 2, queued
+		f_set(0, 16'h0033, 600);
+		for (k = 0; k < 600; k = k + 1) fw[k] = 16'h7600 + k;
+		lane_send(1);                                      // frame 3: its END commits it whole
+		host_end;
+		@(negedge clk_sys); ioctl_wait = 0;
+		lane_wait(p + 1);
+		repeat (slow(400)) @(negedge clk);
+		// the discard pops one entry a clk_sys cycle once the level falls: 603 here
+		k = 0; while (win.lane.lane.rptr != win.lane.lane.wcom && k < slow(4000)) begin @(negedge clk); k = k + 1; end
+		check("closing (b): the frame in flight completed its strobes", bus_n - b0, 4);
+		check("closing: the idle player met frame 2's BEGIN with the level still up", ln_win - lw0 > 0, 1);
+		check("closing (c): the queued frames were popped, none strobed",
+		      {lane_own, win.lane.lane.rptr == win.lane.lane.wcom}, 2'b01);
+		lane_count(pc, dr);
+		check("closing: PLAYED counts the one frame", pc, p + 1);
+		ena_up;
 	end
 endtask
 reg [31:0] v_l, dr1_l;
@@ -4679,6 +5111,7 @@ endtask
 // before every half is at rest (the ENABLE monitor), a stock SPI transfer before the ENABLE, and a frame of each
 // block correct under the new enable. Pass 2 during the return: the links converge and a later enable works.
 task scramble;
+	reg [31:0] v0;   // the draws a build without MISTER_LW_DIAG has no register for
 	begin
 		@(negedge clk_sys);
 		ap_scr = 1;
@@ -4707,10 +5140,20 @@ task scramble;
 		win.sec.sector.q = {$random, $random}; win.sec.sector.rptr = $random; win.sec.sector.sector_r_lwgray = $random;
 		win.sec.sector.fs = $random; win.sec.sector.fexp = $random; win.sec.sector.em = $random;
 		win.sec.sector.qv = $random; win.sec.sector.tmode = $random; win.sec.sector.sn = $random;
-		win.sec.sector.ackc = $random; win.sec.sector.wv = $random; win.sec.sector.fsum = $random;
+		win.sec.sector.ackc = $random; win.sec.sector.wv = $random;
+`ifdef MISTER_LW_DIAG
+		win.sec.sector.fsum = $random;
+`else
+		v0 = $random;   // the same draws
+`endif
 		win.sec.sector.gc = win.sec.sector.wv[31:28];   // one draw for both: the later blocks' draws stay as they were
+`ifdef MISTER_LW_DIAG
 		win.sec.sector.evt = $random; win.sec.sector.dcnt = $random; win.sec.sector.dsent = $random;
-		win.sec.sector.dsum = $random; win.sec.sector.fsel = $random; win.sec.sector.fwack = $random;
+		win.sec.sector.dsum = $random;
+`else
+		v0 = $random; v0 = $random; v0 = $random; v0 = $random;
+`endif
+		win.sec.sector.fsel = $random; win.sec.sector.fwack = $random;
 		win.sec.sector.offd = $random; win.sec.sector.opn = $random; win.sec.sector.rej = $random;
 		win.sec.sector.rtag = $random; win.sec.sector.dirty = $random; win.sec.sector.rearm = $random;
 		win.sec.sector.rlast = $random; win.sec.sector.rec_x.lwsrc_d = {$random, $random};
@@ -4726,10 +5169,10 @@ task scramble;
 `endif
 `ifdef MISTER_LW_LANE
 		win.lane.lane.rptr = $random; win.lane.lane.q = $random; win.lane.lane.fresh = $random;
-		win.lane.lane.ps = $random; win.lane.lane.quiet = $random; win.lane.lane.cnt = $random;
+		win.lane.lane.seq.ps = $random; win.lane.lane.seq.quiet = $random; win.lane.lane.seq.cnt = $random;
 		win.lane.lane.capf = $random; win.lane.lane.rwp = $random; win.lane.lane.ml = $random;
-		win.lane.lane.own = $random; win.lane.lane.hold = $random; win.lane.lane.sel = $random;
-		win.lane.lane.strobe = $random; win.lane.lane.lane_r_lwgray = $random; win.lane.lane.lane_rw_lwgray = $random;
+		win.lane.lane.seq.own = $random; win.lane.lane.seq.hold = $random; win.lane.lane.seq.sel = $random;
+		win.lane.lane.seq.strobe = $random; win.lane.lane.lane_r_lwgray = $random; win.lane.lane.lane_rw_lwgray = $random;
 		win.lane.lane.pt_lwx = $random; win.lane.lane.rdt_lwx = $random;
 		win.lane.lane.wg_sync.lws0_q = $random; win.lane.lane.wg_sync.lws1_q = $random;
 		win.lane.lane.rrg_sync.lws0_q = $random; win.lane.lane.rrg_sync.lws1_q = $random;
@@ -4878,6 +5321,83 @@ task sv1_serve(input string what, input [31:0] l);
 		repeat (1500) @(negedge clk_sys);
 		check({what, ": slot 1's frame done"}, sv1.acks - a0, 1);
 		check({what, ": slot 1's buffer byte-exact"}, sv1_bad(l), 0);
+	end
+endtask
+
+// P1-4: ocram_tb's mount case M6 on the LW route. A save slot's core resets mid-block and asks again (a read of
+// LBA 0, then a WRITE of LBA 7) while its old frame's ack is still up. Behind lw_save_mux it sees neither that ack
+// nor its strobes; the new request crosses once the ack falls and is served by its own LBA (a WRITE by a WACK_S:
+// on this route the HPS takes its bytes from DDR). k is the slot index: 1 (sv1) or 2 (sv2, with TB_W1).
+function sx_ack(input integer k); sx_ack = (k == 1) ? hps_bus[129] : hps_bus[131]; endfunction   // the feeder's
+function sc_ack(input integer k); sc_ack = (k == 1) ? sv1_ack : sv2_ack; endfunction              // the core's
+function integer s_acks(input integer k); s_acks = (k == 1) ? sv1.acks : sv2.acks; endfunction
+function integer s_strobes(input integer k); s_strobes = (k == 1) ? sv1.strobes : sv2.strobes; endfunction
+function integer s_bad(input integer k, input [31:0] l, input integer n);
+	integer m;
+	reg [31:0] v;
+	begin
+		s_bad = 0;
+		for (m = 0; m < n; m = m + 1) begin
+			v = (k == 1) ? {sv1.ram[2*m+1], sv1.ram[2*m]} : {sv2.ram[2*m+1], sv2.ram[2*m]};
+			if (v !== pat(l, m)) s_bad = s_bad + 1;
+		end
+	end
+endfunction
+task save_restart(input integer k);
+	reg [31:0] l;
+	reg [20:0] o;                      // the slot's word block, 0x100 + 0x20k
+	integer    ph, a0, s0, t, ok, nw;
+	string     w;
+	begin
+		nw = (k == 1) ? TB_XFRAME0 : TB_XFRAME1;
+		o  = 21'h100 + 21'h20 * k;
+		for (ph = 0; ph < 2; ph = ph + 1) begin
+			w = $sformatf("P1-4 slot %0d, %s", k, ph ? "a WRITE of LBA 7" : "a read of LBA 0");
+			$display("-- %s raised again under a stale ack waits for the ack's fall", w);
+			ena_up;
+			sec_wr(S_CTRL, (k == 1) ? C_EN1 : C_EN2); settle;
+			check({w, ": bound"}, (k == 1) ? save_dn[9] : save_dn[11], 1);
+			for (t = 0; t < 512; t = t + 1) if (k == 1) sv1.ram[t] = 16'hBEEF; else sv2.ram[t] = 16'hBEEF;
+			if (k == 1) sv1.hold = 0; else sv2.hold = 0;
+			a0 = s_acks(k);
+			l = 32'h5A + ph;
+			if (k == 1) sv1.go(0, l); else sv2.go(0, l);
+			settle; cause_drain(SEC);
+			rd({w, ": the old block's request crossed"}, SEC + o + 21'h4, l);
+			sec_wr(o + 21'h8, l);                                // BEGIN_S[k], then the frame, committed whole
+			frame_data(l, 0, nw);
+			t = 0; while (!sx_ack(k) && t < slow(20000)) begin @(posedge clk_sys); t = t + 1; end
+			check({w, ": the old block's ack rose"}, sx_ack(k), 1);
+			// the core's reset: its request is low across a clk_sys edge, then the restart raises another
+			@(negedge clk_sys); if (k == 1) begin sv1.rd = 0; sv1.wr = 0; end else begin sv2.rd = 0; sv2.wr = 0; end
+			if (k == 1) sv1.go(ph, ph ? 7 : 0); else sv2.go(ph, ph ? 7 : 0);
+			s0 = s_strobes(k); ok = 1;
+			while (sx_ack(k)) begin @(posedge clk_sys); if (sc_ack(k)) ok = 0; end
+			check({w, ": the core sees no ack while the old block plays"}, ok, 1);
+			check({w, ": and no strobe"}, s_strobes(k) - s0, 0);
+			check({w, ": the old block is the one ack the core took before its reset"}, s_acks(k) - a0, 1);
+			t = 0; while (!doorbell && t < slow(5000)) begin @(negedge clk); t = t + 1; end
+			check({w, ": after the fall the new request crosses: a cause"}, doorbell, 1);
+			cause_drain(SEC);
+			rdm({w, ": RSTAT_S: offered, not answered, its direction"}, SEC + o, 32'hC0000003,
+			    ph ? 32'h80000002 : 32'h80000001);
+			rd({w, ": LBA_S: its own LBA"}, SEC + o + 21'h4, ph ? 32'd7 : 32'd0);
+			if (!ph) begin
+				sec_wr(o + 21'h8, 32'd0);
+				frame_data(32'd0, 0, nw);
+			end
+			else sec_wr(o + 21'hC, 32'd7);                     // WACK_S[k]
+			t = 0; while (s_acks(k) - a0 < 2 && t < slow(20000)) begin @(negedge clk_sys); t = t + 1; end
+			if (!ph) begin
+				check({w, ": block 0 plays, two strobes a word"}, s_strobes(k) - s0, 2 * nw);
+				check({w, ": the core holds block 0, not the old block"}, s_bad(k, 32'd0, nw), 0);
+			end
+			else check({w, ": the WACK answers it: no strobe"}, s_strobes(k) - s0, 0);
+			check({w, ": two frames in all"}, s_acks(k) - a0, 2);
+			rd({w, ": REQ idle"}, SEC + S_REQ, 32'd0);
+			sec_wr(S_CTRL, 32'h0); settle;
+			if (doorbell) cause_drain(SEC);
+		end
 	end
 endtask
 
@@ -5219,11 +5739,22 @@ task sec8_cases;
 			if (c == 0) check({cn, ": ACCEPT's ok set after the ABORT withdrew the frame"}, nacc, 0);
 			if (c == 2) check({cn, ": the slot not back on SPI with its request after the view"}, nspi, 0);
 			// stored in full, then the same cut: the frame plays whole
-			t = 0; while (sv1.acks == a0 && t < slow(8000)) begin @(negedge clk_sys); t = t + 1; end
+			t = 0; while (sv1.acks == a0 && sv1.strobes == s0x && t < slow(8000)) begin @(negedge clk_sys); t = t + 1; end
+			if (sv1.strobes != s0x) begin t = 0; while (sv1.acks == a0 && t < slow(8000)) begin @(negedge clk_sys); t = t + 1; end end
 			repeat (20) @(negedge clk_sys);
-			check({cn, " after the last word: one ack"}, sv1.acks - a0, 1);
-			check({cn, " after the last word: two strobes a word"}, sv1.strobes - s0x, 2 * TB_XFRAME0);
-			check({cn, " after the last word: byte-exact"}, sv1_bad({25'd0, l}), 0);
+			if (c == 2 && sv1.acks == a0 && sv1.strobes == s0x) begin
+				// not yet playing at the view (3.1.6, the closing level): discarded whole, the slot back on SPI
+				$display("     %s after the last word: the frame had not started; discarded, served over SPI", cn);
+				sv1_spi_wait(ok);
+				check({cn, " after the last word, not started: slot 1 on SPI with its request"}, ok, 1);
+				sv1_spi_serve({cn, " after the last word"}, 16'h4400);
+			end
+			else begin
+				if (c == 2) $display("     %s after the last word: the frame had started; it plays whole", cn);
+				check({cn, " after the last word: one ack"}, sv1.acks - a0, 1);
+				check({cn, " after the last word: two strobes a word"}, sv1.strobes - s0x, 2 * TB_XFRAME0);
+				check({cn, " after the last word: byte-exact"}, sv1_bad({25'd0, l}), 0);
+			end
 			if (c == 2) begin ena_up; sec_wr(S_CTRL, C_EN0 | C_EN1 | C_EN2); end
 			settle; cause_drain(SEC);
 			rd({cn, ": REQ idle"}, SEC + S_REQ, 32'd0);
@@ -5898,6 +6429,70 @@ task tier_cases;
 	end
 endtask
 
+`ifdef MISTER_DISABLE_SPI_OSD
+// Arm Y: with MISTER_DISABLE_SPI_OSD the rows come from the OSDBUF block alone and draw; an SPI row write (0x20, and
+// 0x28 with its highres bit) changes no byte and no box height; the 0x4x control words still work; K2 bit 0 reads 1.
+task rm_osd_case;
+	integer r, i, n;
+	begin
+		$display("-- MISTER_DISABLE_SPI_OSD: OSDBUF K2 bit 0 reads 1");
+		rd("OSD K2: the link's row writes are not built", DIRB + 21'h40 + 21'h80 * TB_E_OSD + 21'h28, 32'd1);
+		$display("-- MISTER_DISABLE_SPI_OSD: rows over LW draw; the 0x4x control words set the box");
+		ena_up;
+		osd_lo;
+		for (r = 0; r < 8; r = r + 1) lw_row(r, 7);
+		osd_drain;
+		ob_cmp("rows 0-7 over LW", 0, 8);
+		osd_check("rows 0-7 over LW, drawn", 64, 6);   // the enable shows after up to 5 frames
+		$display("-- MISTER_DISABLE_SPI_OSD: an SPI row write changes nothing, highres included");
+		spi_osd_begin(8'h22);
+		for (i = 0; i < 256; i = i + 1) spi_w({8'h00, ~ob[2*256 + i]});
+		spi_osd_end;
+		spi_osd_begin(8'h28);
+		for (i = 0; i < 256; i = i + 1) spi_w(16'h00A5);
+		spi_osd_end;
+		settle;
+		ob_cmp("after SPI writes of rows 2 and 8", 0, 8);
+		n = 0;
+		for (i = 8*256; i < 9*256; i = i + 1)
+			n = n + (hdmi_osd.osd_buffer[i] === 8'hA5) + (vga_osd.osd_buffer[i] === 8'hA5);
+		check("row 8: no byte of the SPI write landed", n, 0);
+		check("highres not set by 0x28: 64 lines", {hdmi_osd.osd_h == 64, vga_osd.osd_h == 64}, 2'b11);
+		osd_check("the image drawn as before", 64, 3);
+		$display("-- MISTER_DISABLE_SPI_OSD: a row 8 byte over LW sets highres, the disable clears it");
+		lw_row(8, 7);
+		osd_drain;
+		repeat (4) @(negedge clk_sys);
+		check("highres from an LW byte: 128 lines", {hdmi_osd.osd_h == 128, vga_osd.osd_h == 128}, 2'b11);
+		osd_lo;
+		repeat (4) @(negedge clk_sys);
+		check("the disable clears it: 64 lines", {hdmi_osd.osd_h == 64, vga_osd.osd_h == 64}, 2'b11);
+		host_end;
+	end
+endtask
+
+`endif
+`ifdef MISTER_DISABLE_SPI_KBM
+// Arm Y: with MISTER_DISABLE_SPI_KBM, PAD K9 bit 3 reads 1 (bits 2:1 MISTER_LW_KBM_CODES); the link's 0x04, 0x05
+// and 0x46 change nothing, and the stores land as the link's frames would (K1); the FIFO behaves as in arm K (K2).
+`ifdef MISTER_LW_KBM_CODES
+localparam [31:0] TB_K9_CODES = (`MISTER_LW_KBM_CODES & 3) << 1;
+`else
+localparam [31:0] TB_K9_CODES = 32'd0;
+`endif
+task rm_kbm_case;
+	begin
+		$display("-- MISTER_DISABLE_SPI_KBM: PAD K9 bit 3 reads 1, bits 2:1 the code set");
+		rd("PAD K9: the code set, and the link's key, mouse and trigger arms are not built", 21'h40084,
+		   32'd8 | TB_K9_CODES);
+		ena_up;
+		kbm_k1;
+		kbm_k2;
+		host_end;
+	end
+endtask
+
+`endif
 initial begin
 	repeat (4) @(negedge clk);
 	dir_cases;
@@ -5905,6 +6500,12 @@ initial begin
 	decode_sweep;
 	dir_causes;
 	tier_cases;
+`ifdef MISTER_DISABLE_SPI_OSD
+	rm_osd_case;
+`endif
+`ifdef MISTER_DISABLE_SPI_KBM
+	rm_kbm_case;
+`endif
 	ena_summary(0);
 	$display("%s: %0d checks (%0d functional + %0d fixed-latency, one per transaction), %0d failures",
 	         fails ? "FAILED" : "PASSED", checks, checks - lchecks, lchecks, fails);
@@ -5918,6 +6519,9 @@ initial begin
 
 	dir_cases;
 	ena_up;
+`ifdef MISTER_LW_SECTOR_SLOT
+	sec_accept_idle;
+`endif
 
 	$display("-- scratch");
 	axi_write(SCR, 32'hA5A55A5A, 4'hF);
@@ -5984,7 +6588,7 @@ initial begin
 	check("paddle_1 (idx {pdsp=1,stick=15})", {24'd0, pdl1}, 32'h000000C8);
 	axi_write(pad_addr(8'h02, 1), 32'h11111111, 4'hF); settle;
 	check("op 02 idx 1 dropped", joy0, 32'h8001F00F);
-	axi_write(pad_addr(8'h05, 0), 32'h22222222, 4'hF); settle;
+	axi_write(pad_addr(TB_KBM ? 8'h47 : 8'h05, 0), 32'h22222222, 4'hF); settle;
 	check("unhonoured op dropped", joy0, 32'h8001F00F);
 	axi_write(pad_addr(8'h02, 0), 32'h0000A0A0, 4'hF);
 	axi_write(pad_addr(8'h03, 0), 32'h0000B0B0, 4'hF);
@@ -6180,6 +6784,10 @@ initial begin
 	check("left analog_0: the last of 10 lands on restart", {16'd0, ana0}, 32'h0000000A);
 	check("right analog_0: the last of 10 lands on restart", {16'd0, rana0}, 32'h00000014);
 	pad_hold_cases;
+`endif
+`ifdef MISTER_LW_KBM
+	kbm_k1;
+	kbm_k2;
 `endif
 
 `ifndef MISTER_LW_SECTOR_SLOT
@@ -6413,7 +7021,7 @@ initial begin
 	wait_frame(n0);
 	check_buf("next frame after the reset", 32'h0000123C, 588);
 
-	$display("-- TEST mode: SUM only, consumer untouched (LW_DIAG=0: TEST ignored, the BEGIN is rejected)");
+	$display("-- TEST mode: SUM only, consumer untouched (no MISTER_LW_DIAG: TEST ignored, the BEGIN is rejected)");
 	settle;                                     // the last frame's done event has crossed before FRAMES is read
 	n0 = cd_frames; s0 = cd_strobes;
 	axi_read(SEC + S_STATUS, 0, d0, dl, beats);
@@ -6774,6 +7382,7 @@ initial begin
 	sec_rec_cases;
 	sec8_cases;
 	sec10_cases;
+	if (TB_SEC) begin save_restart(1); if (TB_W1) save_restart(2); end
 
 	$display("-- save slot EN off: back to hps_io, no doorbell");
 	sec_wr(S_CTRL, C_EN0); settle;
@@ -7615,7 +8224,7 @@ initial begin
 	ena_up;
 
 	if (!DIAG) begin
-		$display("-- LW_DIAG=0: the removed registers read 0");
+		$display("-- without MISTER_LW_DIAG: the removed registers read 0");
 		rd("lean SCRATCH", SCR, 32'd0);
 		if (TB_SEC) begin
 			axi_read(SEC + S_STATUS, 0, d, dl, beats);
