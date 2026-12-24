@@ -112,6 +112,10 @@ set_location_assignment IOPLL_X63_Y0_N0     -to "sys_top|pll_up|de25_pll_up|tenn
 # ddr_split; the savestate slots stay in DDRAM). _FB: the scaler reads the frames the core draws from there.
 set_global_assignment -name VERILOG_MACRO "MISTER_DE25_DDRAM2=1"
 set_global_assignment -name VERILOG_MACRO "MISTER_DE25_DDRAM2_FB=1"
+# The core's port through ddr_ll, and the row closed after a one-line read (de25/NOTES.md; about 850 ALMs more).
+# MISTER_DE25_DDRAM2_FAST cannot be used beside _FB.
+set_global_assignment -name VERILOG_MACRO "MISTER_DE25_DDRAM2_LL=1"
+set_global_assignment -name VERILOG_MACRO "MISTER_DE25_DDRAM2_AP=1"
 set_global_assignment -name IP_FILE de25/ip/de25_emif_b.ip
 set_global_assignment -name SOURCE_TCL_SCRIPT_FILE de25/de25_lp4b_pins.tcl
 set_location_assignment IOPLL_X63_Y0_N91    -to "sys_top|emu|pll|pll_core|de25_pll_core|tennm_ph2_iopll"

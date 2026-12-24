@@ -97,6 +97,10 @@ controller. "DE10" is a plain memory with 9 clocks to the first word, an estimat
   matches the writes accepted before it, the order comes from the core: from reading, a primitive that takes its texture
   from pixels still in the GPU's own queue. That was not traced to a single pixel.
 
+**Switched on:** `MISTER_DE25_DDRAM2_LL` and `MISTER_DE25_DDRAM2_AP`, in a commit of their own, so that they can go if the
+fit has no room. On the board, look for wrong textures, flicker and sound faults that a build without them does not have,
+and load the core again from the menu 20 times.
+
 **Framework request.** `ddr_ll` merges writes into one open line. With two, the hack's and the 24-bit mode's write pairs
 would merge as well.
 

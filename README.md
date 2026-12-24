@@ -304,6 +304,8 @@ BF23, so a video mode change or a pixel-clock trim does not reach them.
   24 Bit" options stayed in force beside it.
 - Upstream's `main` at `a6da93c`: 17 fixes to the GPU, DMA, CD, CPU and MDEC. The list, and a game to try for each, is in
   [de25/NOTES.md](de25/NOTES.md).
+- DDRAM2 through the framework's low-latency port (`MISTER_DE25_DDRAM2_LL`, `_AP`): 8 to 13 % less drawing time in
+  simulation.
 
 Not yet run on the build of 2026-12-15: a game played, savestates and the memory card (run on the builds above), a PAL disc,
 more than one board, long sessions.
