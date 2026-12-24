@@ -81,6 +81,7 @@ entity gpu is
       
       dmaOn                : in  std_logic;
       gpu_dmaRequest       : out std_logic;
+      gpu_dmaDrawActive    : out std_logic;
       DMA_GPU_waiting      : in  std_logic;
       DMA_GPU_writeEna     : in  std_logic;
       DMA_GPU_readEna      : in  std_logic;
@@ -149,6 +150,7 @@ end entity;
 architecture arch of gpu is
   
    signal softReset                 : std_logic := '0';
+   signal softResetPal              : std_logic := '0'; -- PAL bit to use on soft reset
    signal drawer_reset              : std_logic := '0';
    
    signal videoout_settings         : tvideoout_settings;
@@ -179,6 +181,7 @@ architecture arch of gpu is
    signal GPUSTAT_ReadyRecCmd       : std_logic;
    signal GPUSTAT_ReadySendVRAM     : std_logic;
    signal GPUSTAT_ReadyRecDMA       : std_logic;
+   signal GPUSTAT_FIFOReady         : std_logic := '1';
    signal GPUSTAT_DMADirection      : std_logic_vector(1 downto 0);
       
    signal vramRange                 : unsigned(18 downto 0) := (others => '0');
@@ -200,6 +203,7 @@ architecture arch of gpu is
    signal drawingOffsetX            : signed(10 downto 0) := (others => '0');
    signal drawingOffsetY            : signed(10 downto 0) := (others => '0');
    signal interlacedDrawing         : std_logic;
+   signal renderActiveLineLSB       : std_logic;
       
    -- FIFO IN  
    signal fifoIn_reset              : std_logic; 
@@ -208,13 +212,19 @@ architecture arch of gpu is
    signal fifoIn_Dout               : std_logic_vector(31 downto 0);
    signal fifoIn_Rd                 : std_logic;
    signal fifoIn_Empty              : std_logic;
+   signal fifoIn_Full               : std_logic;
+   signal fifoIn_Count              : unsigned(7 downto 0) := (others => '0');
    signal fifoIn_Valid              : std_logic;
+   signal fifoIn_Pending            : unsigned(8 downto 0);
       
    -- Processing  
    signal proc_idle                 : std_logic;
    signal proc_done                 : std_logic;
    --signal proc_CmdDone              : std_logic;
    signal proc_requestFifo          : std_logic;
+   signal fifoIn_lastWrClass        : std_logic_vector(2 downto 0) := "000";
+   signal proc_cmdClass             : std_logic_vector(2 downto 0) := "000";
+   signal cmdQueued_dreqHold        : std_logic;
    signal timeout                   : integer range 0 to 67108863 := 0;
    
    signal pixelStall                : std_logic;
@@ -319,6 +329,7 @@ architecture arch of gpu is
    signal rect_textPalY             : unsigned(8 downto 0); 
    
    signal poly_requestFifo          : std_logic; 
+   signal poly_dreqHold             : std_logic;
    signal poly_done                 : std_logic;
    --signal poly_CmdDone              : std_logic;
    signal poly_div                  : t_div_array;
@@ -487,6 +498,7 @@ begin
    export_gpus <= unsigned(GPUSTAT);
 -- synthesis translate_on
    
+   gpu_dmaDrawActive <= not proc_idle;
    gpu_dmaRequest <= GPUSTAT_DMADataRequest;
 
    GPUSTAT(3 downto 0)     <= GPUSTAT_TextPageX;
@@ -509,14 +521,15 @@ begin
    GPUSTAT(23)             <= GPUSTAT_DisplayDisable;
    GPUSTAT(24)             <= GPUSTAT_IRQRequest;
    GPUSTAT(25)             <= GPUSTAT_DMADataRequest;
-   GPUSTAT(26)             <= GPUSTAT_ReadyRecCmd and ((not gpu_dmaRequest) or (not DMA_GPU_waiting));
+   GPUSTAT(26)             <= GPUSTAT_ReadyRecCmd and fifoIn_Empty;
    GPUSTAT(27)             <= GPUSTAT_ReadySendVRAM;
    GPUSTAT(28)             <= GPUSTAT_ReadyRecDMA;
    GPUSTAT(30 downto 29)   <= GPUSTAT_DMADirection;
    GPUSTAT(31)             <= videoout_reports.GPUSTAT_DrawingOddline;
+   renderActiveLineLSB     <= videoout_reports.GPUSTAT_DrawingOddline when syncVideoOut = '0' else videoout_reports.activeLineLSB;
 
    GPUSTAT_DMADataRequest <= '0' when (GPUSTAT_DMADirection = "00") else
-                             GPUSTAT_ReadyRecDMA when (GPUSTAT_DMADirection = "01") else
+                             GPUSTAT_FIFOReady when (GPUSTAT_DMADirection = "01") else
                              GPUSTAT_ReadyRecDMA when (GPUSTAT_DMADirection = "10") else
                              not vram2cpu_Fifo_Empty; -- GPUSTAT_ReadySendVRAM cannot be used, because data is read earlier                
 
@@ -555,6 +568,7 @@ begin
          if (reset = '1') then
                
             softReset               <= not loading_savestate;
+            softResetPal            <= isPal; -- start in console region, normally BIOS does it but not with fastboot
             bus_stall               <= '0';
             
             fifoIn_reset            <= '1';
@@ -622,6 +636,7 @@ begin
                   case (to_integer(unsigned(bus_dataWrite(29 downto 24)))) is
                      when 16#00# => -- reset
                         softReset    <= '1';
+                        softResetPal <= '0'; -- psx-spx: GP1(00h) always goes to NTSC, The Next Tetris PAL fix
                         fifoIn_reset <= '1'; 
                         
                      when 16#01# => -- clear fifo
@@ -674,6 +689,9 @@ begin
                            when 5 => --Get Drawing Offset
                               GPUREAD <= x"00" & "00" & std_logic_vector(drawingOffsetY) & std_logic_vector(drawingOffsetX);
                            
+                           when 7 => --Get GPU version (v2)
+                              GPUREAD <= x"00000002";
+
                            when others => null;
                         end case;
                      
@@ -778,7 +796,7 @@ begin
                GPUSTAT_HorRes2        <= '0';
                GPUSTAT_HorRes1        <= "00";
                GPUSTAT_VerRes         <= '0';
-               GPUSTAT_PalVideoMode   <= isPal;
+               GPUSTAT_PalVideoMode   <= softResetPal;
                GPUSTAT_ColorDepth24   <= '0';
                GPUSTAT_VertInterlace  <= '0';
                GPUSTAT_DisplayDisable <= '1';
@@ -808,13 +826,46 @@ begin
       reset    => fifoIn_reset,  
       Din      => fifoIn_Din,     
       Wr       => fifoIn_Wr,      
-      Full     => ERRORFIFO,    
+      Full     => fifoIn_Full,    
       NearFull => open,
       Dout     => fifoIn_Dout,    
       Rd       => fifoIn_Rd,      
       Empty    => fifoIn_Empty   
    );
    
+   errorFIFO <= fifoIn_Full;
+
+   process (clk2x)
+   begin
+      if rising_edge(clk2x) then
+         if (fifoIn_reset = '1') then
+            fifoIn_Count <= (others => '0');
+         elsif (fifoIn_Wr = '1' and fifoIn_Full = '0') then
+            if (fifoIn_Rd = '0' or fifoIn_Empty = '1') then
+               fifoIn_Count <= fifoIn_Count + 1;
+            end if;
+         elsif (fifoIn_Rd = '1' and fifoIn_Empty = '0') then
+            fifoIn_Count <= fifoIn_Count - 1;
+         end if;
+      end if;
+   end process;
+
+   fifoIn_Pending <= resize(fifoIn_Count, 9) + 1 when (fifoIn_Valid = '1') else resize(fifoIn_Count, 9);
+
+   process (clk2x)
+   begin
+      if rising_edge(clk2x) then
+         if (fifoIn_Wr = '1' and fifoIn_Full = '0') then
+            fifoIn_lastWrClass <= fifoIn_Din(31 downto 29);
+         end if;
+      end if;
+   end process;
+   
+   -- GPUSTAT.28 drops as soon as a polygon/line command word is received, even if it is still queued behind a busy primitive (Doraemon 2)
+   cmdQueued_dreqHold <= '1' when (fifoIn_Pending = 1 and proc_requestFifo = '0' and 
+                                   (fifoIn_lastWrClass = "001" or fifoIn_lastWrClass = "010") and
+                                   (proc_idle = '1' or proc_cmdClass = "001" or proc_cmdClass = "010" or proc_cmdClass = "011")) else '0';
+
    fifoIn_Rd <= '1' when (ce = '1' and (proc_idle = '1' or proc_requestFifo = '1') and pipeline_busy = '0' and fifoIn_Empty = '0' and fifoIn_Valid = '0' and (clk2xIndex = '0' or REPRODUCIBLEGPUTIMING = '0')) else '0';
    
    process (clk2x)
@@ -901,6 +952,7 @@ begin
             GPUSTAT_TextureDisable  <= ss_gpu_in(1)(15);
             GPUSTAT_ReadyRecCmd     <= '1'; --ss_gpu_in(1)(26); -- in savestate should never be busy
             GPUSTAT_ReadyRecDMA     <= '1'; --ss_gpu_in(1)(28);
+            GPUSTAT_FIFOReady       <= '1';
             
             fifoIn_Valid            <= '0';
             
@@ -916,7 +968,7 @@ begin
                drawMode(11)         <= poly_drawModeRec(11);
             end if;
             
-            if (clk2xIndex = '1') then
+            if (clk2xIndex = '0') then
                irq_GPU <= '0';
             end if;
          
@@ -928,6 +980,7 @@ begin
                   
                   proc_idle           <= '0';
                   GPUSTAT_ReadyRecCmd <= '0';
+                  proc_cmdClass       <= fifoIn_Dout(31 downto 29);
                   
                elsif (cmdNew = 16#01#) then -- clear cache
                   pipeline_clearCacheTexture <= '1';
@@ -975,7 +1028,14 @@ begin
                interlacedDrawing <= GPUSTAT_VertInterlace and GPUSTAT_VerRes and not GPUSTAT_DrawToDisplay;
             end if;
 
-            GPUSTAT_ReadyRecDMA <= fifoIn_Empty;
+            GPUSTAT_FIFOReady <= fifoIn_Empty;
+            if (fifoIn_Valid = '1' and proc_idle = '1' and (fifoIn_Dout(31 downto 29) = "001" or fifoIn_Dout(31 downto 29) = "010")) then
+               GPUSTAT_ReadyRecDMA <= '0';
+            elsif (GPUSTAT_DMADirection = "10" and fifoIn_Pending <= 1) then
+               GPUSTAT_ReadyRecDMA <= not (poly_dreqHold or line_requestFifo or cmdQueued_dreqHold);
+            else
+               GPUSTAT_ReadyRecDMA <= fifoIn_Empty and not (poly_dreqHold or line_requestFifo);
+            end if;
             
             if (proc_done = '1') then
 -- synthesis translate_off
@@ -1003,6 +1063,7 @@ begin
                GPUSTAT_TextureDisable <= '0';
                GPUSTAT_ReadyRecCmd    <= '1';
                GPUSTAT_ReadyRecDMA    <= '1';
+               GPUSTAT_FIFOReady      <= '1';
                drawingAreaLeft        <= (others => '0');
                drawingAreaTop         <= (others => '0');
                drawingAreaRight       <= (others => '0');
@@ -1034,7 +1095,7 @@ begin
       REPRODUCIBLEGPUTIMING=> REPRODUCIBLEGPUTIMING,      
       
       interlacedDrawing    => interlacedDrawing and (not interlaced480pHack),
-      activeLineLSB        => videoout_reports.activeLineLSB,    
+      activeLineLSB        => renderActiveLineLSB,    
       
       proc_idle            => proc_idle,
       fifo_Valid           => fifoIn_Valid, 
@@ -1167,6 +1228,7 @@ begin
       clk2xIndex           => clk2xIndex,
       ce                   => ce,        
       reset                => softreset or SS_reset,
+      drawer_reset         => drawer_reset,
 
       REPRODUCIBLEGPUTIMING=> REPRODUCIBLEGPUTIMING,
 
@@ -1174,7 +1236,7 @@ begin
       
       DrawPixelsMask       => GPUSTAT_DrawPixelsMask,
       interlacedDrawing    => interlacedDrawing and (not interlaced480pHack),
-      activeLineLSB        => videoout_reports.activeLineLSB,    
+      activeLineLSB        => renderActiveLineLSB,    
       drawingOffsetX       => drawingOffsetX,   
       drawingOffsetY       => drawingOffsetY,   
       drawingAreaLeft      => drawingAreaLeft,  
@@ -1232,7 +1294,7 @@ begin
       
       DrawPixelsMask       => GPUSTAT_DrawPixelsMask,
       interlacedDrawing    => interlacedDrawing and (not interlaced480pHack),
-      activeLineLSB        => videoout_reports.activeLineLSB,    
+      activeLineLSB        => renderActiveLineLSB,    
       drawingOffsetX       => drawingOffsetX,   
       drawingOffsetY       => drawingOffsetY,   
       drawingAreaLeft      => drawingAreaLeft,  
@@ -1294,7 +1356,7 @@ begin
       
       DrawPixelsMask       => GPUSTAT_DrawPixelsMask,
       interlacedDrawing    => interlacedDrawing and (not interlaced480pHack),
-      activeLineLSB        => videoout_reports.activeLineLSB,    
+      activeLineLSB        => renderActiveLineLSB,    
       drawingOffsetX       => drawingOffsetX,   
       drawingOffsetY       => drawingOffsetY,   
       drawingAreaLeft      => drawingAreaLeft,  
@@ -1338,6 +1400,7 @@ begin
       fifo_Valid           => fifoIn_Valid, 
       fifo_data            => fifoIn_Dout,
       requestFifo          => poly_requestFifo,
+      dreqHold             => poly_dreqHold,
       done                 => poly_done,
       --CmdDone              => poly_CmdDone,
       
@@ -1615,6 +1678,8 @@ begin
    -- vram access
    process (clk2x)
       variable reqVRAMSizeRounded : unsigned(10 downto 0);
+      variable reqVRAMWordsTotal  : unsigned(8 downto 0);
+      variable reqVRAMWordsFirst  : unsigned(8 downto 0);
    begin
       if rising_edge(clk2x) then
       
@@ -1697,6 +1762,24 @@ begin
                         if (vram2vram_reqVRAMEnable = '1' or vram2cpu_reqVRAMEnable = '1') then
                            if (reqVRAMXPos + reqVRAMSizeRounded > 1024) then
                               reqVRAMwrap <= resize(((reqVRAMXPos + reqVRAMSizeRounded) - 1024) / 4, 8);
+                           end if;
+                        end if;
+                        if (vram2vram_reqVRAMEnable = '0' and vram2cpu_reqVRAMEnable = '0') then
+                           reqVRAMWordsTotal := reqVRAMSizeRounded(10 downto 2);
+                           reqVRAMWordsFirst := to_unsigned(256, 9) - resize(reqVRAMXPos(9 downto 2), 9);
+                           if (reqVRAMWordsTotal > reqVRAMWordsFirst) then
+                              reqVRAMwrap <= resize(reqVRAMWordsTotal - reqVRAMWordsFirst, 8);
+                              if (reqVRAMWordsFirst > 128) then
+                                 vram_BURSTCNT  <= x"80";
+                                 reqVRAMremain  <= x"80" - 1;
+                                 reqVRAMremain2 <= x"80" - 1;
+                                 reqVRAMnext    <= resize(reqVRAMWordsFirst - 128, 8);
+                              else
+                                 vram_BURSTCNT  <= std_logic_vector(reqVRAMWordsFirst(7 downto 0));
+                                 reqVRAMremain  <= reqVRAMWordsFirst(7 downto 0) - 1;
+                                 reqVRAMremain2 <= reqVRAMWordsFirst(7 downto 0) - 1;
+                                 reqVRAMnext    <= (others => '0');
+                              end if;
                            end if;
                         end if;
                      elsif (fifoOut_Empty = '0') then
