@@ -193,12 +193,12 @@ The build of 2026-12-15 needed 46,136 of 46,800 ALMs and 4,679 of 4,680 LABs. No
   more of 22,150. Yosys counts more than Quartus does here, and a difference this small is within its noise.
 - **`ddr_ll` with `_AP`: about 850 to 950 more.** `ddr_ll` took 1,393 in the N64 core's fit, the `ddr_axi4` port it
   replaces 601 in this core's, and the join with the scaler's port is guessed at 50 to 150. The sum is about 47,000,
-  over the device in the normal mode.
+  over the device in the normal mode. (The framework of 206dc07 has not been counted here.)
 - **The reads that wait: about 255 more, and 3 M20K.** Yosys counts 9,551 for the GPU before, 9,726 with the copy and
   the textures and 9,807 with the quads.
-- **Taken back: about 535**, below. The sum is then about 46,750 of 46,800. That is no comfortable fit: expect to need
-  the fallback.
-- **The fallback: `OPTIMIZATION_MODE "AGGRESSIVE AREA"`**, a comment in `PSX_DE25.qsf`. A bench build of this core
+- **Taken back: about 535**, below. The sum is then about 46,750 of 46,800. That is no comfortable fit, hence
+  the next line.
+- **`OPTIMIZATION_MODE "AGGRESSIVE AREA"` is on** in `PSX_DE25.qsf`, from framework 206dc07 on. A bench build of this core
   estimated at 46,809 fitted with it at 45,546, about 1,260 less, and met timing with the `clk_2x` setup slack down
   from 4.5 to 0.9 ns. It removes no function, which the levers below it in that file do.
 
