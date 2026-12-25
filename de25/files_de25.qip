@@ -17,7 +17,7 @@ set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/Syn
 set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/SyncFifoFallThroughMLAB.vhd ] -library mem
 set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) rtl/psx_ram_a5.vhd ] -library work
 set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/export.vhd ] -library work
-set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/divider.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) rtl/divider.vhd ] -library work
 set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/pGPU.vhd ] -library work
 set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/mul32u.vhd ] -library work
 set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/mul9s.vhd ] -library work
@@ -28,7 +28,7 @@ set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) rtl/gpu_vr
 set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/gpu_vram2cpu.vhd ] -library work
 set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/gpu_line.vhd ] -library work
 set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/gpu_rect.vhd ] -library work
-set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/gpu_poly.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) rtl/gpu_poly.vhd ] -library work
 set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) rtl/psx_vram_pending.vhd ] -library work
 set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) rtl/gpu_pixelpipeline.vhd ] -library work
 set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/gpu_overlay.vhd ] -library work

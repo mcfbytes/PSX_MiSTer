@@ -103,8 +103,9 @@ controller. "DE10" is a plain memory with 9 clocks to the first word, an estimat
 `tb/de25/psx_vram.sh order` draws the same lists with upstream's `rtl/` (a6da93c), with this one's (what the DE10
 gets) and with the DE25's files. The DE10's memory is a model: 10 `clk_2x` cycles (148 ns) to the first word and 16.5
 ns a write, from the DE10-Nano row of `docs/DE25-DDR-LATENCY.md`. "Busy" adds 0 to 20 cycles to each read, which is a
-guess. "Held" is a test copy in which each row of a copy and each texture fetch waits for an empty write queue. 16
-seeds of 80 commands, 64-bit words of 131,072 that differ from "held", and words read too early:
+guess. "Held" is a test copy in which each row of a copy, each texture fetch and each second triangle of a quad waits
+for an empty write queue. 16 seeds of 80 commands, 64-bit words of 131,072 that differ from "held", and words read too
+early:
 
 | Text and memory | Words from "held" | Early words, copy / texture |
 |---|---|---|
@@ -112,7 +113,15 @@ seeds of 80 commands, 64-bit words of 131,072 that differ from "held", and words
 | Without the waits: `ddr_axi4` / `ddr_ll` / `ddr_ll` with `_AP` | 525 / 445 / 496 | 1313 / 8, 1227 / 6, 1351 / 5 |
 | **DE25: all five memories** | **0** | **0 / 0** |
 
-`feed`, six seeds of commands that read what was just drawn, copied, filled or sent, gives 0 as well.
+`feed`, six seeds of commands that read what was just drawn, copied, filled or sent, gives 0 as well. So do blended and
+masked quads, half of them folded over themselves (`quads`), and the 24-bit mode, whose picture includes its second
+copy of the video RAM (`order24`, `quads24`):
+
+| Text and memory | `order24`, 16 seeds | `quads`, 6 seeds | `quads24`, 6 seeds |
+|---|---|---|---|
+| Upstream's on the DE10 model | 361 | 17 | 493 |
+| Without the waits: `ddr_axi4` / `ddr_ll` / with `_AP` | 1378 / 1036 / 985 | 56 / 44 / 46 | 5055 / 3339 / 3295 |
+| **DE25: all five memories** | **0** | **0** | **0** |
 
 - **The cause.** GP0(80h), a copy inside video RAM, waits for an empty write queue before its first row only. The read
   of a later row can overtake the last pixels of the row before. A texture fetch does not wait at all. Slower memory
@@ -122,9 +131,13 @@ seeds of 80 commands, 64-bit words of 131,072 that differ from "held", and words
 - **Textures** (`de25/rtl/gpu_pixelpipeline.vhd`, `psx_vram_pending.vhd`). A fetch waits while the queue may hold its
   word. Two small RAMs keep the number of the last word queued for each column of a band and for each line. The answer
   is never a false no. It is looked up while the cache decides on a miss, so a fetch without overlap loses no clock.
+- **Blended or masked quads** (`de25/rtl/gpu_poly.vhd`). They read the picture behind them row by row, and upstream
+  waits before the first triangle only. The second could read where the first was not written yet. One M20K keeps the
+  first and last x of each row of the first triangle. A row of the second that shares a pixel with it waits until the
+  queue has been empty once. After that nothing of the first is left, so a quad waits at most once.
 - **The DE10** keeps `rtl/` as it was. `tb/de25/psx_vhd_same.py` proves that the DE25's copies are `rtl/`'s files
-  outside their marked blocks. After an upstream merge that changes one of the three, the copy must follow; the check
-  says so.
+  outside their marked blocks. After an upstream merge that changes one of the copied files, the copy must follow; the
+  check says so.
 
 **Why "held" is right.** For copies there is a measurement. The picture that comes with the public test
 `gpu/vram-to-vram-overlap` (ps1-tests) fits "read a row, write it, read the next" in all 147 of its cases, with no
@@ -146,22 +159,21 @@ of real hardware unclear and leaves the wait out for speed. To drop it, tie `tex
 | Copy one line down, onto itself | 2276 | 2898 | 2957 (+2.0 %) |
 | Copy one line down and right, wide | 6283 | 6951 | 6960 (+0.1 %) |
 | Texture just drawn / over itself / just sent | 8698 / 7350 / 996 | 13282 / 11736 / 1512 | the same |
+| Quad, blended: large / 8x8 | 2651 / 289 | 3534 / 410 | the same |
+| Quad, blended, folded: large / 8x8 | 2413 / 282 | 3260 / 384 | 3260 / 386 (+0.5 %) |
 
-With `ddr_axi4` the two copies take 5.4 % and 1.6 % longer, the rest the same or less. The lists of `order` take 0.01
+With `ddr_axi4` the folded quads take 0 % and 1.0 % longer. The two copies take 5.4 % and 1.6 % longer, the rest the
+same or less. The lists of `order` take 0.01
 % longer on `ddr_ll`, those of `feed`, which are all overlap, 1.7 %. The overlapping copies are slower than on the
 DE10 model, by 30 % and 11 %; they were before the waits too (27 % and 11 %), as all reads are on this board.
 
 **No deadlock.** A wait stops new pixels, not the queue: the arbiter goes on writing while a read is held, and an
-empty queue ends every wait. `soak` ran two seeds on three memories with 25 to 31 resets in a wait (half with a
-savestate's reset), with the clock enable dropped in 70 to 376 waits, and with the commands sent by DMA. All ended
-with the right picture. A savestate or pause cannot begin in a wait, as `SS_Idle` needs an idle pipeline and an empty
-queue. A whole save and load was not run. `faults` plants nine faults, and each is caught.
-
-**A third reader still races: blended or masked quads.** They read the picture behind them, and `gpu_poly.vhd` waits
-before a quad's first triangle only; the second can read along the shared edge too early. In normal rendering that was
-one word in each of two runs of all those above, and no picture changed. With the option for 24-bit rendering each
-pixel is written twice and the queue stays full. Over eight seeds of 40 commands, both pictures counted, 117 words
-were wrong on `ddr_ll`, 240 on `ddr_axi4` and 2 on the DE10 model. This is upstream's text and is not changed here.
+empty queue ends every wait. `soak` ran two seeds of `feed` and two of quads on three memories with 14 to 31 of 40
+resets in a wait (half with a savestate's reset), with the clock enable dropped in 70 to 938 waits, and with the
+commands sent by DMA. All ended with the right picture. A savestate or pause cannot begin in a wait, as `SS_Idle`
+needs an idle drawing unit and an empty queue. The quad runs drop the clock enable only while the pipeline is empty.
+With pixels in it upstream's own text loses some, as its texture and palette RAMs go on reading; a real pause never
+comes there. A whole save and load was not run. `faults` plants 14 faults, and each is caught.
 
 **On the board:** the test above from ps1-tests, against its picture.
 
@@ -182,8 +194,46 @@ The build of 2026-12-15 needed 46,136 of 46,800 ALMs and 4,679 of 4,680 LABs. No
 - **`ddr_ll` with `_AP`: about 850 to 950 more.** `ddr_ll` took 1,393 in the N64 core's fit, the `ddr_axi4` port it
   replaces 601 in this core's, and the join with the scaler's port is guessed at 50 to 150. The sum is about 47,000,
   over the device in the normal mode.
-- **The reads that wait: about 175 more, and 2 M20K.** Yosys counts 9,551 for the GPU before and 9,726 after. The sum
-  is then about 47,200.
+- **The reads that wait: about 255 more, and 3 M20K.** Yosys counts 9,551 for the GPU before, 9,726 with the copy and
+  the textures and 9,807 with the quads.
+- **Taken back: about 535**, below. The sum is then about 46,750 of 46,800. That is no comfortable fit: expect to need
+  the fallback.
 - **The fallback: `OPTIMIZATION_MODE "AGGRESSIVE AREA"`**, a comment in `PSX_DE25.qsf`. A bench build of this core
-  estimated at 46,809 fitted with it at 45,546, about 1,260 less, and met timing with the `clk_2x` setup slack down from
-  4.5 to 0.9 ns. It removes no function, which the levers below it in that file do.
+  estimated at 46,809 fitted with it at 45,546, about 1,260 less, and met timing with the `clk_2x` setup slack down
+  from 4.5 to 0.9 ns. It removes no function, which the levers below it in that file do.
+
+**Logic saved without a change in behaviour** (Yosys, each against the whole; the DE10 keeps its text):
+
+| What | ALMs | Shown by |
+|---|---|---|
+| `de25/rtl/divider.vhd`, six in the GPU, one in the CPU: one shift register in place of two and a decoder | 128 + 14 | `psx_divider.sh`, a proof for every input |
+| Polygon rows: the colour and texture sums once, not twice (x below 0 apart) | 42 | `psx_vram.sh`, pictures and times |
+| Polygon edges: one adder each for a step up or down | 36 | the same |
+| The four texture tag RAMs: M20K in place of MLAB (`de25/rtl/gpu_pixelpipeline.vhd`) | 386 - 71 | `psx_tagram.sh`, a proof for every input |
+
+The 386 are from the fit of 2026-12-15, as Yosys does not count MLABs, and 71 is the look ahead. The tags take 4 M20K;
+that fit had 40 free. The polygon unit uses a quotient from the cycle before `done`, with its lowest bit still the
+last division's. The new divider gives that too.
+
+**Not done, as each needs more than a proof of sameness or loses something:**
+
+| What | ALMs | Why not |
+|---|---|---|
+| The savestate's shadow registers in the CPU and the CD unit (`ss_in`) | up to 567 and 306, Yosys | A load would have to go register by register |
+| `texHold`, the wait of texture reads | 154, Yosys, and 2 M20K | Kept: no proof that it is not needed |
+| The CPU's cache tags to M20K | 205, fit | The address is made in the same cycle: no look ahead |
+| The SPU's voice registers to M20K | 217, fit | The same; the state machine would have to look ahead |
+| Savestate-only copies: SPU voice records, CPU registers | 61 and 21, fit | M20K answers a cycle later than the unit expects |
+| Three dividers in place of six | about 330, fit | Polygon setup takes longer |
+| The CD unit's division of the sector number by 4,500 | 57, fit | A table in M20K needs a cycle more |
+
+## `tb/de25/de10_same.sh` in this repo
+
+Its base, the framework's fcdd6ff, is not in this repo's history. `git fetch --no-tags <a Template_MiSTer clone>
+fcdd6ffd5b5158883cea6169a660ac95f9fe4278:refs/worktree/de10_same-base` brings it. The script still cannot pass in a
+core's repo: it stops at `Template.sv`, which a core does not have, and compares the core's own files with nothing.
+With both left out in a scratch copy, the shared `sys/` text without macros is the base's. Only `sys/sys_top.v` fails,
+for `MISTER_SMALL_HRES` and `VGA_OSD_OFF`: this core's older trims, which the framework does not have.
+
+**Framework request.** `de10_same.sh`: skip files that the tree does not have (`git diff --diff-filter=d`), and take a
+list of the core's own files to leave out.

@@ -109,6 +109,17 @@ architecture arch of gpu_pixelpipeline is
    signal tag_data_a          : std_logic_vector(9 downto 0) := (others => '0');
    signal tag_wren_a          : std_logic := '0';
    signal tag_q_b             : t_filterarray_b10;
+--DE25 {
+   type t_tag_next is array(0 to 3) of unsigned(7 downto 0);
+   signal tag_next, next_u, next_v : t_tag_next;
+   signal tag_ram_q           : t_filterarray_b10;
+   signal tag_past            : std_logic_vector(0 to 3);
+   signal tag_past_1          : std_logic_vector(0 to 3) := (others => '0');
+   signal tag_past_d          : std_logic_vector(9 downto 0) := (others => '0');
+   signal next_uv, next_uv11  : unsigned(15 downto 0);
+   signal next_mode           : unsigned(1 downto 0);
+   signal next_go             : std_logic;
+--DE25 }
       
    signal tagValid            : std_logic_vector(0 to 255) := (others => '0');
       
@@ -359,23 +370,67 @@ begin
    stage0_v_array(2) <= stage0_v;
    stage0_v_array(3) <= stage0_v11;
 
+--DE25 {
+   -- what stage 0 holds in the next cycle, of what a tag's address needs
+   next_go   <= ce and not reset;
+   next_uv   <= stage0_u & stage0_v when (next_go = '0' or pipeline_stall = '1') else
+                stageS_u & stageS_v when (pipeline_stall_1 = '1') else pipeline_u & pipeline_v;
+   next_uv11 <= stage0_u11 & stage0_v11 when (next_go = '0' or pipeline_stall = '1') else
+                stageS_u11 & stageS_v11 when (pipeline_stall_1 = '1') else pipeline_u11 & pipeline_v11;
+   next_mode <= drawMode_in(8 downto 7) when (next_go = '1' and pipeline_busy = '0') else drawMode(8 downto 7);
+   process (clk2x)
+   begin
+      if rising_edge(clk2x) then
+         tag_past_1 <= tag_past;
+         tag_past_d <= tag_data_a;
+      end if;
+   end process;
+
+--DE25 }
    gfiltermemmult : for i in 0 to 3 generate
    begin
    
-      itagram : entity mem.RamMLAB
-      GENERIC MAP 
+--DE25 {
+--DE10>      itagram : entity mem.RamMLAB
+--DE10>      GENERIC MAP 
+--DE10>      (
+--DE10>         width                               => 10,
+--DE10>         widthad                             => 8
+--DE10>      )
+--DE10>      PORT MAP (
+--DE10>         inclock    => clk2x,
+--DE10>         wren       => tag_wren_a,
+--DE10>         data       => tag_data_a,
+--DE10>         wraddress  => std_logic_vector(tag_address_a),
+--DE10>         rdaddress  => std_logic_vector(tag_addr(i)),
+--DE10>         q          => tag_q_b(i)
+--DE10>      );
+      -- The tags in an M20K in place of an MLAB: its read is clocked, so it takes the address that stage 0 will have in
+      -- the next cycle. A tag written in the same cycle comes past the RAM (de25/NOTES.md, "Room on the device").
+      itagram : entity work.dpram_dif
+      generic map (addr_width_a => 8, data_width_a => 10, addr_width_b => 8, data_width_b => 10)
+      port map
       (
-         width                               => 10,
-         widthad                             => 8
-      )
-      PORT MAP (
-         inclock    => clk2x,
-         wren       => tag_wren_a,
-         data       => tag_data_a,
-         wraddress  => std_logic_vector(tag_address_a),
-         rdaddress  => std_logic_vector(tag_addr(i)),
-         q          => tag_q_b(i)
+         clock_a     => clk2x,
+         address_a   => std_logic_vector(tag_address_a),
+         data_a      => tag_data_a,
+         wren_a      => tag_wren_a,
+
+         clock_b     => clk2x,
+         address_b   => std_logic_vector(tag_next(i)),
+         data_b      => "0000000000",
+         wren_b      => '0',
+         q_b         => tag_ram_q(i)
       );
+      tag_past(i) <= tag_wren_a when (tag_address_a = tag_next(i)) else '0';
+      tag_q_b(i)  <= tag_past_d when (tag_past_1(i) = '1') else tag_ram_q(i);
+
+      next_u(i) <= next_uv(15 downto 8) when (i < 2) else next_uv11(15 downto 8);
+      next_v(i) <= next_uv(7 downto 0) when (i mod 2 = 0) else next_uv11(7 downto 0);
+      tag_next(i) <= next_v(i)(5 downto 0) & next_u(i)(5 downto 4) when (next_mode = "00") else
+                     next_v(i)(5 downto 0) & next_u(i)(4 downto 3) when (next_mode = "01") else
+                     next_v(i)(4 downto 0) & next_u(i)(4 downto 2);
+--DE25 }
       
       -- 64x64 pixel for 4bit mode, 32*64 for 8bit mode, 32*32 for 15 bit mode
       tag_addr(i) <= stage0_textaddr(i)(16 downto 11) & stage0_textaddr(i)(4 downto 3) when drawMode(8) = '0' else 

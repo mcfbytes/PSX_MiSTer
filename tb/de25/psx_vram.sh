@@ -6,7 +6,7 @@
 # where the draw order fixes the picture (clean=1) it must be ref's. The figures: de25/NOTES.md.
 # usage: tb/de25/psx_vram.sh [CASE...]   (default: clean rst h480 r24 free; about 20 minutes)
 # env:   DE25_TB_OUT (default tb/out/de25), PSX_VRAM_KEEP=1 (netlists and builds of the last run are used again).
-# or:    order [SEED...], feed [SEED...], time, soak [SEED...], faults (below)
+# or:    order|order24|feed|quads|quads24 [SEED...], time [KIND...], soak [SEED...], faults (below)
 #        Needs GHDL with --synth and Verilator 5 on the host.
 set -eu
 cd "$(dirname "$0")/../.."
@@ -15,11 +15,11 @@ for t in ghdl verilator; do command -v $t >/dev/null || { echo "tb/de25/psx_vram
 [ -n "${PSX_VRAM_KEEP:-}" ] || rm -rf "$O"; mkdir -p "$O"; O=$(cd "$O" && pwd)
 
 # netlist NAME RTLDIR [de25|wait|de25-FAULT]: NAME.v from a copy of RTLDIR; de25: with de25/rtl's files over it, FAULT
-# planted; wait ("held"): every texture fetch and each row of a copy wait for an empty write queue
+# planted; wait ("held"): every texture fetch, row of a copy and second triangle wait for an empty write queue
 netlist() {
 [ ! -s "$O/$1.v" ] || return 0
 rm -rf "$O/src_$1" "$O/lib_$1"; S=$O/src_$1; L=$O/lib_$1; mkdir -p "$S" "$L"; cp -r "$2" "$S/rtl"
-case ${3:-} in de25*) for q in gpu gpu_pixelpipeline gpu_vram2vram psx_vram_pending; do cp de25/rtl/$q.vhd "$S/rtl/"; done;; esac
+case ${3:-} in de25*) for z in divider gpu gpu_pixelpipeline gpu_poly gpu_vram2vram psx_vram_pending; do cp de25/rtl/$z.vhd "$S/rtl/"; done;; esac
 
 # GHDL's synthesis cannot read these forms; the same values in others it can, in the copy only
 python3 -I - "$S/rtl" "${3:-}" <<'PYEOF'
@@ -56,8 +56,9 @@ ed('gpu.vhd', (r'\b(div[1-6])(\s*)=> (line|poly)_div\((\d)\),', r'\1\2=> \3_div(
 if 'to_integer(xStart(43 downto 32)) > drawingAreaRight' in open(R + '/gpu_poly.vhd', encoding='latin-1').read():
     ed('gpu_poly.vhd', (r'to_integer\(xStart\(43 downto 32\)\) > drawingAreaRight', 'xStart(43 downto 32) > signed("00" & drawingAreaRight)'))
 if sys.argv[2] == 'wait':
-    ed('gpu_pixelpipeline.vhd', (r"\(state = REQUESTTEXTURE or ", r"((state = REQUESTTEXTURE and fifoOut_idle = '1') or "),
-       (r"(kill the performance[^\n]*\n[^\n]*\n\s*if \(requestVRAMIdle = '1')\)", r"\1 and fifoOut_idle = '1')"))
+    ed('gpu_pixelpipeline.vhd', (r"\(state = REQUESTTEXTURE or ", r"((state = REQUESTTEXTURE and fifoOut_idle = '1' and stage6_valid = '0') or "),
+       (r"(kill the performance[^\n]*\n[^\n]*\n\s*if \(requestVRAMIdle = '1')\)", r"\1 and fifoOut_idle = '1' and stage6_valid = '0')"))
+    ed('gpu_poly.vhd', (r'(vt\(2\) <= rec_vertices\(3\);)', r"\1 firstPixel <= '1';"))
     ed('gpu_vram2vram.vhd', (r"(state = READVRAM and requestVRAMIdle = '1')", r"\1 and fifoOut_idle = '1'"),
        (r"(xCnt\s*<= \(others => '0'\);\s*if \(requestVRAMIdle = '1')\)", r"\1 and fifoOut_idle = '1')"))
 F = {   # planted faults: what they break must show
@@ -70,6 +71,11 @@ F = {   # planted faults: what they break must show
  'late':  ('gpu_pixelpipeline.vhd', r'texRead when \(state = REQUESTTEXTURE\)', 'texRead when (state = WAITTEXTURE)'),
  'line':  ('psx_vram_pending.vhd', r'(address_a\s*=> )push_ix\(16 downto 8\) & push_ix\(7\)', r"\1push_ix(15 downto 8) & push_ix(7) & '0'"),
  'stuck': ('psx_vram_pending.vhd', r'and not idle\)', "and '1')", r"if \(pop  = '1'\)", "if (pop = '1' and part = '0')"),
+ 'qrow':  ('gpu_poly.vhd', r'(address_a\s*=> std_logic_vector\(yPos)\(8 downto 0\)', r'\1(7 downto 0) & "0"'),
+ 'qfrom': ('gpu_poly.vhd', r'unsigned\(rowOld\(9 downto 0\)\) < unsigned', 'unsigned(rowOld(9 downto 0)) + 9 < unsigned'),
+ 'qlast': ('gpu_poly.vhd', r'<= unsigned\(rowOld\(20 downto 10\)\)', '< unsigned(rowOld(20 downto 13))'),
+ 'qgone': ('gpu_poly.vhd', r"rowClash = '1' and pipeline_busy = '0' and fifoOut_idle = '1'", "rowClash = '1' and pipeline_busy = '0'"),
+ 'qstuck':('gpu_poly.vhd', r"rowClash = '1' and pipeline_busy = '0' and fifoOut_idle = '1'", "rowClash = '1' and fifoOut_idle = '1' and fifoOut_idle = '0'"),
 }
 if sys.argv[2].startswith('de25-'):
     n, *s = F[sys.argv[2][5:]]; ed(n, *zip(s[::2], s[1::2]))
@@ -89,8 +95,8 @@ F="--std=08 -frelaxed -Wno-hide -Wno-library --workdir=$L"
 ) > "$O/$1.ghdl.log" 2>&1 || { echo "FAIL psx_vram: GHDL ($O/$1.ghdl.log)"; exit 1; }
 }
 
-# the RAMs, with psx_vram_pending's giving wrong data for an entry read while it is written, as an M20K may
-sed 's/if (ren) q <= sdp_mem\[raddr\];/if (ren) q <= sdp_mem[raddr] ^ (WAW == 10 \&\& WDW == 16 \&\& wen \&\& we \&\& waddr == raddr ? 16'"'"'hA5A5 : 0);/' \
+# the RAMs, with psx_vram_pending's and the texture tags' giving wrong data for an entry read while it is written, as an M20K may
+sed 's/if (ren) q <= sdp_mem\[raddr\];/if (ren) q <= sdp_mem[raddr] ^ ((WAW == 10 \&\& WDW == 16 || WAW == 8 \&\& WDW == 10) \&\& wen \&\& we \&\& waddr == raddr ? 16'"'"'hA5A5 : 0);/' \
 	de25/rtl/psx_ram_a5.sv > "$O/psx_ram_a5.sv"; grep -q A5A5 "$O/psx_ram_a5.sv"
 
 build() {   # NAME NETLIST [verilator options]
@@ -121,10 +127,12 @@ others() {   # upstream's text (up), it with every read held (held), and this tr
 	build old_ll old -DMISTER_DE25_DDRAM2_LL; build old_llap old -DMISTER_DE25_DDRAM2_LL -DMISTER_DE25_DDRAM2_AP
 }
 
-# order, feed: the pictures on every memory, of upstream's text, of this one without its waits and with them. The last must
+# order, feed, quads (blended or masked, half of them folded), and with 24-bit rendering (24): the pictures on every
+# memory, of upstream's text, of this one without its waits and with them. The last must
 # be "held"'s everywhere. order draws "free"'s lists, feed commands that read what was just drawn, copied, filled or sent.
-case ${1:-} in order|feed)
-	m=$1; shift; others; x="+n=80"; [ $m = order ] || x="+n=150 +feed=1"
+case ${1:-} in order|order24|feed|quads|quads24)
+	m=$1; shift; others
+	case $m in order) x="+n=80";; order24) x="+n=40 +r24=1";; feed) x="+n=150 +feed=1";; quads) x="+n=150 +quad=1";; *) x="+n=100 +quad=1 +r24=1";; esac
 	for s in ${*:-1 2 3 4}; do
 		rm -f "$O"/o_*
 		while read -r n b a; do
@@ -133,7 +141,7 @@ case ${1:-} in order|feed)
 			ended "$O/$m.$s.$n.log" || { bad=1; echo "FAIL $m $s $n: $(grep '^BAD\|^ERR\|^TIMEOUT' "$O/$m.$s.$n.log" | head -2)"; }
 			echo "seed $s $n: from held $(d o_held "o_$n") from ideal $(d o_ideal "o_$n") $(grep '^early' "$O/$m.$s.$n.log" | sed 's/.*for them:/early:/') $(grep '^DRAW' "$O/$m.$s.$n.log") $(grep '^waits' "$O/$m.$s.$n.log" | sed 's/;.*//')"
 			case $n in new*|held*) cmp -s "$O/o_held.hex" "$O/o_$n.hex" || { bad=1; echo "FAIL $m $s $n is not held's picture"; };; esac
-			case $n in new*) grep -q '^early.*texture 0 copy 0 ' "$O/$m.$s.$n.log" || { bad=1; echo "FAIL $m $s $n read early"; };; esac
+			case $n in new*|held*) grep -q '^early.*texture 0 copy 0 other 0$' "$O/$m.$s.$n.log" || { bad=1; echo "FAIL $m $s $n read early"; };; esac
 		done <<EOF
 held held +lat=1
 held-de10 held $DE10
@@ -154,8 +162,9 @@ EOF
 # time: forty commands of a kind, us, without the waits and with them. Kinds that read nothing just written must take the
 # same time to the cycle.
 time)
-	others
+	others; shift; K=" $* "
 	while read -r k ov name; do
+		case "$K" in "  "|*" $k "*) ;; *) continue;; esac
 		l="$name:"; de10=
 		for v in "up $DE10" "old_ref $DE10" "ref $DE10" old_now now old_ll ll old_llap llap; do
 			# shellcheck disable=SC2086
@@ -182,34 +191,45 @@ time)
 13 1 rectangle, then one textured from it
 14 1 rectangle over its own texture
 15 1 16x16 texture sent, then drawn from
+17 0 quad, blended
+18 1 quad, blended, folded
+19 0 quad, blended, 8x8
+20 1 quad, blended, 8x8, folded
 EOF
 	fin time;;
 # soak: "feed" with resets aimed at the waits, with the clock enable dropped in them, and with the commands by DMA: the
 # picture must be the undisturbed one's
 soak)
 	shift
-	for s in ${*:-1 2}; do for v in ref ll now; do
-		l=; [ $v != ref ] || l=$DE10
+	for s in ${*:-1 2}; do for q in "+feed=1" "+quad=1 +r24=1"; do for v in ref ll now; do
+		l=; [ $v != ref ] || l=$DE10; case $v$q in ref+q*) l="+lat=40 +wps=60000";; esac   # slow: long waits to hit
 		for a in "" "+rst=40 +rsth=1" "+cedrop=1" "+dma=1"; do
 			# shellcheck disable=SC2086
-			"$O/ob_$v/sim_$v" +n=100 +feed=1 +scal=1 +seed="$s" $l $a +dump="$O/s.hex" > "$O/soak.log" 2>&1 </dev/null || :
+			"$O/ob_$v/sim_$v" +n=100 $q +scal=1 +seed="$s" $l $a +dump="$O/s.hex" > "$O/soak.log" 2>&1 </dev/null || :
 			[ -n "$a" ] || cp "$O/s.hex" "$O/s0.hex"
-			r=ok; ended "$O/soak.log" && cmp -s "$O/s.hex" "$O/s0.hex" && grep -q '^early.*texture 0 copy 0 ' "$O/soak.log" &&
+			r=ok; ended "$O/soak.log" && cmp -s "$O/s.hex" "$O/s0.hex" && grep -q '^early.*texture 0 copy 0 other 0$' "$O/soak.log" &&
 				grep -q '^order: .* 0 wrong, 0 owed' "$O/soak.log" || { r=FAIL; bad=1; }
-			echo "$r   seed $s $v ${a:-undisturbed}: $(d s0 s) words differ, $(grep '^early' "$O/soak.log" | sed 's/.*for them:/early:/') $(grep '^waits' "$O/soak.log") $(grep '^BAD\|^ERR\|^TIMEOUT' "$O/soak.log" | head -1)"
+			echo "$r   seed $s ${q%%=*} $v ${a:-undisturbed}: $(d s0 s) words differ, $(grep '^early' "$O/soak.log" | sed 's/.*for them:/early:/') $(grep '^waits' "$O/soak.log") $(grep '^BAD\|^ERR\|^TIMEOUT' "$O/soak.log" | head -1)"
 		done
-	done; done
+	done; done; done
 	fin soak;;
 # faults: each planted fault of netlist's list must show in "feed"
 faults)
-	"$O/ob_ref/sim_ref" +n=150 +feed=1 +seed=1 $DE10 +dump="$O/f0.hex" > "$O/f0.log" 2>&1 || :
-	ended "$O/f0.log" || { bad=1; echo "FAIL faults: the run without a fault"; }
-	for f in dy dx nogo queue part line clash late stuck; do
+	SF="+feed=1 +seed=1 $DE10"; SQ="+quad=1 +r24=1 +seed=6 +lat=40 +wps=60000"   # seed 6 has triangles that share few columns
+	for q in feed quad; do
+		s=$SF; [ $q = feed ] || s=$SQ
+		# shellcheck disable=SC2086
+		"$O/ob_ref/sim_ref" +n=150 $s +dump="$O/f0_$q.hex" > "$O/f0.log" 2>&1 || :
+		ended "$O/f0.log" && grep -q '^early.*texture 0 copy 0 other 0$' "$O/f0.log" || { bad=1; echo "FAIL faults: $q without a fault"; }
+	done
+	for f in dy dx nogo queue part line clash late stuck qrow qfrom qlast qgone qstuck; do
+		q=feed; s=$SF; case $f in q[!u]*) q=quad; s=$SQ;; esac
 		netlist f_$f rtl de25-$f; build f_$f f_$f -DHOLD -GIDEAL=1
-		"$O/ob_f_$f/sim_f_$f" +n=150 +feed=1 +seed=1 $DE10 +dump="$O/f.hex" > "$O/f_$f.log" 2>&1 || :
+		# shellcheck disable=SC2086
+		"$O/ob_f_$f/sim_f_$f" +n=150 $s +dump="$O/f.hex" > "$O/f_$f.log" 2>&1 || :
 		w=; ended "$O/f_$f.log" || w="$w did not end;"
-		grep -q '^early.*texture 0 copy 0 ' "$O/f_$f.log" || w="$w $(grep '^early' "$O/f_$f.log" | sed 's/.*for them:/early:/');"
-		cmp -s "$O/f0.hex" "$O/f.hex" || w="$w $(d f0 f) words;"
+		grep -q '^early.*texture 0 copy 0 other 0$' "$O/f_$f.log" || w="$w $(grep '^early' "$O/f_$f.log" | sed 's/.*for them:/early:/');"
+		cmp -s "$O/f0_$q.hex" "$O/f.hex" || w="$w $(d f0_$q f) words;"
 		[ -n "$w" ] && echo "ok   fault $f caught:$w" || { bad=1; echo "FAIL fault $f not caught"; }
 	done
 	fin faults;;
@@ -221,7 +241,7 @@ for c in ${*:-clean rst h480 r24 free}; do
 		clean) a="+n=80 +seed=1 +scal=1 +clean=1";;                 # one primitive at a time, none over the textures
 		rst)   a="+n=10 +seed=11 +scal=1 +rst=60 +clean=1";;        # 60 core resets at random points, then the same
 		h480)  a="+n=40 +seed=3 +h480=1 +scal=1"; same=0;;          # the 480p hack: two targets
-		r24)   a="+n=40 +seed=4 +r24=1 +scal=1"; same=0;;           # the 24-bit mirror; blended quads still race (notes)
+		r24)   a="+n=40 +seed=4 +r24=1 +scal=1";;                   # the 24-bit mirror
 		free)  a="+n=80 +seed=1 +scal=1";;                          # as fast as it goes
 		*) echo "psx_vram: no case $c" >&2; exit 2;;
 	esac
