@@ -65,7 +65,6 @@ set_global_assignment -name VERILOG_MACRO "MISTER_DOWNSCALE_NN=1"
 set_global_assignment -name VERILOG_MACRO "MISTER_DISABLE_YC=1"
 set_global_assignment -name VERILOG_MACRO "MISTER_DISABLE_ALSA=1"
 set_global_assignment -name VERILOG_MACRO "MISTER_DISABLE_VGA_SCALER=1"
-set_global_assignment -name VERILOG_MACRO "MISTER_DISABLE_DOWNSCALE=1"
 set_global_assignment -name VERILOG_MACRO "MISTER_SMALL_HRES=1"
 # Not on this board: MISTER_DUAL_SDRAM.
 # Bench only: the SDRAM at CAS latency 3 in place of the DE10's 2 (rtl/sdram.sv; one more clk_1x cycle an access).
