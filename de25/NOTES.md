@@ -1,7 +1,18 @@
 # Notes: the PSX core on the DE25-Nano
 
 Why things are as they are in this branch, what is estimated, and what to try on a board. The build and its board runs
-are in the README's section "DE25-Nano". Nothing here has been built or run on a board since the merge of a6da93c.
+are in the README's section "DE25-Nano". Nothing here has been built or run on a board since the merge of 63e2dd6.
+
+## Upstream 63e2dd6 merged (3 fixes since a6da93c)
+
+All in `rtl/cd_top.vhd` and `rtl/mdec.vhd`, which the DE25 builds from `rtl/` (no copy in `de25/rtl` to follow). No
+Verilog, RAM, port or SDC change; no integer that can be negative goes to a `natural`; divisions are by powers of two.
+
+| Commit | What it does | Try |
+|---|---|---|
+| b6d8f86 | CD seek times as measured on a console | A disc game that streams and seeks: loading, FMV and CD music in step |
+| 1945e8c | The MDEC's delay per block in 15-bit mode, 2171 to 1532 clocks | 15-bit FMVs: speed and sound in step |
+| 231195f | The MDEC stays busy until its output is read | The same FMVs to their end |
 
 ## Upstream a6da93c merged (17 fixes since cd17b5a)
 
