@@ -22,3 +22,5 @@ gpu.vhd ss_timing_out[0][31]
 mdec.vhd ss_out[1][28]
 spu.vhd ss_out[0][31]
 cpu.vhd ss_out[17][31]
+# ascal.vhd: i_ldrmd feeds only the bilinear downscaler, which MISTER_DOWNSCALE_NN and MISTER_DISABLE_DOWNSCALE take out
+ascal.vhd i_ldrmd.r[7]
